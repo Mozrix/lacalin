@@ -1,0 +1,215 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@source '../js';
+
+@source not '../../storage';
+
+@source inline("flex items-center justify-between gap-1 rounded-md border border-gray-200 border-gray-300 border-gray-900 bg-gray-900 hover:bg-gray-50 px-3 py-1.5 text-sm text-white text-gray-400 text-gray-700");
+
+@theme {
+    --font-sans:
+        'Inter', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol',
+        'Noto Color Emoji';
+    --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+
+    --font-display-lg: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-display-lg-mobile: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-headline-lg: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-headline-md: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-headline-sm: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-title-md: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    --font-body-lg: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    --font-body-md: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    --font-body-sm: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    --font-label-lg: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    --font-label-md: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    --font-label-sm: 'Inter', ui-sans-serif, system-ui, sans-serif;
+
+    --text-display-lg: 36px;
+    --text-display-lg--line-height: 44px;
+    --text-display-lg--letter-spacing: -0.02em;
+    --text-display-lg--font-weight: 700;
+    --text-display-lg-mobile: 28px;
+    --text-display-lg-mobile--line-height: 36px;
+    --text-display-lg-mobile--letter-spacing: -0.02em;
+    --text-display-lg-mobile--font-weight: 700;
+    --text-headline-lg: 28px;
+    --text-headline-lg--line-height: 36px;
+    --text-headline-lg--letter-spacing: -0.015em;
+    --text-headline-lg--font-weight: 600;
+    --text-headline-md: 22px;
+    --text-headline-md--line-height: 30px;
+    --text-headline-md--letter-spacing: -0.01em;
+    --text-headline-md--font-weight: 600;
+    --text-headline-sm: 18px;
+    --text-headline-sm--line-height: 26px;
+    --text-headline-sm--font-weight: 600;
+    --text-title-md: 16px;
+    --text-title-md--line-height: 24px;
+    --text-title-md--font-weight: 600;
+    --text-body-lg: 15px;
+    --text-body-lg--line-height: 22px;
+    --text-body-lg--font-weight: 400;
+    --text-body-md: 14px;
+    --text-body-md--line-height: 20px;
+    --text-body-md--font-weight: 400;
+    --text-body-sm: 13px;
+    --text-body-sm--line-height: 18px;
+    --text-body-sm--font-weight: 400;
+    --text-label-lg: 13px;
+    --text-label-lg--line-height: 18px;
+    --text-label-lg--letter-spacing: 0.01em;
+    --text-label-lg--font-weight: 500;
+    --text-label-md: 12px;
+    --text-label-md--line-height: 16px;
+    --text-label-md--letter-spacing: 0.02em;
+    --text-label-md--font-weight: 500;
+    --text-label-sm: 11px;
+    --text-label-sm--line-height: 14px;
+    --text-label-sm--letter-spacing: 0.04em;
+    --text-label-sm--font-weight: 600;
+
+    --radius-lg: 0.25rem;
+    --radius-xl: 0.5rem;
+    --radius-card: 0.75rem;
+
+    --color-inverse-primary: #a5d0b9;
+    --color-secondary-fixed-dim: #9ecaff;
+    --color-surface-variant: #e0e3e1;
+    --color-on-primary-container: #86af99;
+    --color-inverse-surface: #2d3130;
+    --color-on-secondary-fixed: #001d35;
+    --color-on-tertiary-fixed-variant: #673a39;
+    --color-on-background: #181c1b;
+    --color-on-tertiary: #ffffff;
+    --color-surface-container-low: #f1f4f2;
+    --color-tertiary-fixed: #ffdad8;
+    --color-on-primary-fixed: #002114;
+    --color-on-primary-fixed-variant: #274e3d;
+    --color-background: #f7faf8;
+    --color-on-secondary-fixed-variant: #144976;
+    --color-primary-fixed-dim: #a5d0b9;
+    --color-on-surface: #181c1b;
+    --color-outline: #717973;
+    --color-on-secondary: #ffffff;
+    --color-surface-bright: #f7faf8;
+    --color-surface-container-lowest: #ffffff;
+    --color-primary-fixed: #c1ecd4;
+    --color-surface-container-highest: #e0e3e1;
+    --color-surface: #f7faf8;
+    --color-primary: #012d1d;
+    --color-surface-tint: #3f6653;
+    --color-tertiary: #401b1b;
+    --color-tertiary-container: #5a302f;
+    --color-inverse-on-surface: #eef1ef;
+    --color-on-secondary-container: #245583;
+    --color-surface-dim: #d7dbd9;
+    --color-secondary-fixed: #d1e4ff;
+    --color-primary-container: #1b4332;
+    --color-secondary: #326190;
+    --color-on-error-container: #93000a;
+    --color-on-tertiary-fixed: #331111;
+    --color-outline-variant: #c1c8c2;
+    --color-surface-container-high: #e6e9e7;
+    --color-error-container: #ffdad6;
+    --color-tertiary-fixed-dim: #f5b7b4;
+    --color-on-primary: #ffffff;
+    --color-on-error: #ffffff;
+    --color-on-tertiary-container: #d29895;
+    --color-surface-container: #ebefed;
+    --color-secondary-container: #9ecaff;
+    --color-error: #ba1a1a;
+    --color-on-surface-variant: #414844;
+}
+
+.botanical-backdrop {
+    background-image:
+        radial-gradient(circle at 88% 14%, rgba(165, 208, 185, 0.14) 0%, transparent 38%),
+        radial-gradient(circle at 12% 86%, rgba(165, 208, 185, 0.1) 0%, transparent 42%),
+        linear-gradient(135deg, rgba(255, 255, 255, 0.03) 25%, transparent 25%),
+        linear-gradient(225deg, rgba(255, 255, 255, 0.02) 25%, transparent 25%);
+    background-size:
+        100% 100%,
+        100% 100%,
+        48px 48px,
+        48px 48px;
+}
+
+.owner-shell .material-symbols-outlined {
+    font-variation-settings:
+        'FILL' 0,
+        'wght' 400,
+        'GRAD' 0,
+        'opsz' 20;
+    font-size: 20px;
+    line-height: 1;
+}
+
+.sidebar-transition {
+    transition:
+        width 220ms cubic-bezier(0.4, 0, 0.2, 1),
+        left 220ms cubic-bezier(0.4, 0, 0.2, 1),
+        margin-left 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.cashier-shell .material-symbols-outlined {
+    font-variation-settings:
+        'FILL' 0,
+        'wght' 400,
+        'GRAD' 0,
+        'opsz' 24;
+    font-size: 22px;
+    line-height: 1;
+}
+
+.admin-shell .material-symbols-outlined {
+    font-variation-settings:
+        'FILL' 0,
+        'wght' 400,
+        'GRAD' 0,
+        'opsz' 24;
+    font-size: 20px;
+    line-height: 1;
+}
+
+@keyframes subtle-shake {
+    0%,
+    100% {
+        transform: translateX(0);
+    }
+    20%,
+    60% {
+        transform: translateX(-5px);
+    }
+    40%,
+    80% {
+        transform: translateX(5px);
+    }
+}
+
+.animate-shake {
+    animation: subtle-shake 0.35s ease-in-out;
+}
+
+@media print {
+    body:has(.receipt-print-area) * {
+        visibility: hidden;
+    }
+
+    body:has(.receipt-print-area) .receipt-print-area,
+    body:has(.receipt-print-area) .receipt-print-area * {
+        visibility: visible;
+    }
+
+    body:has(.receipt-print-area) .receipt-print-area {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        border: none;
+        border-radius: 0;
+        box-shadow: none;
+    }
+}
