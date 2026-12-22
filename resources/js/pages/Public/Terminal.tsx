@@ -1,18 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 
-import PinKeypad from '../../components/cashiers/PinKeypad';
-import CashierPicker from '../../components/terminal/CashierPicker';
-import TerminalErrorState from '../../components/terminal/TerminalErrorState';
-import { clearSession, storeSession } from '../../lib/api';
-import {
-    clearTerminalToken,
-    consumeTokenFromURL,
-    fetchTerminalInfo,
-    readTerminalToken,
-    signInCashier,
-} from '../../lib/terminal';
-import type { TerminalCashier } from '../../lib/terminal';
+import PinKeypad from '@/shared/components/PinKeypad';
+import CashierPicker from '@/components/pos/CashierPicker';
+import TerminalErrorState from '@/components/pos/TerminalErrorState';
+import { clearTerminalToken, consumeTokenFromURL, fetchTerminalInfo, readTerminalToken } from '@/shared/lib/terminal';
+import type { TerminalCashier } from '@/shared/lib/types';
 
 const PIN_LENGTH = 6;
 const dotSlots = Array.from({ length: PIN_LENGTH }, (_, index) => index);
@@ -55,8 +48,6 @@ export default function PosTerminal() {
     }, []);
 
     useEffect(() => {
-        clearSession();
-
         const fromUrl = consumeTokenFromURL();
         const stored = fromUrl ?? readTerminalToken();
 
@@ -86,7 +77,7 @@ export default function PosTerminal() {
         setError(message);
     }, []);
 
-    const submitPin = useCallback(async () => {
+    const submitPin = useCallback(() => {
         if (token === null || selectedId === null || submitting) {
             return;
         }
@@ -100,17 +91,20 @@ export default function PosTerminal() {
         setSubmitting(true);
         setError(null);
 
-        const result = await signInCashier(token, selectedId, pin);
-
-        if (!result.ok) {
-            setSubmitting(false);
-            rejectPin(result.message);
-
-            return;
-        }
-
-        storeSession(result.data);
-        window.location.assign('/kasir');
+        router.post(
+            '/pos/terminal/shift',
+            { terminal_token: token, cashier_id: selectedId, pin },
+            {
+                onError: (errors) =>
+                    rejectPin(
+                        errors.pin ??
+                            errors.cashier_id ??
+                            errors.terminal_token ??
+                            'PIN kasir salah atau terminal tidak dikenali.',
+                    ),
+                onFinish: () => setSubmitting(false),
+            },
+        );
     }, [pin, rejectPin, selectedId, submitting, token]);
 
     useEffect(() => {
@@ -124,7 +118,7 @@ export default function PosTerminal() {
             } else if (event.key === 'Backspace') {
                 removeDigit();
             } else if (event.key === 'Enter') {
-                void submitPin();
+                submitPin();
             }
         }
 
@@ -245,7 +239,7 @@ export default function PosTerminal() {
                                 disabled={submitting}
                                 onBackspace={removeDigit}
                                 onDigit={addDigit}
-                                onSubmit={() => void submitPin()}
+                                onSubmit={() => submitPin()}
                             />
                         </div>
                         {submitting && (

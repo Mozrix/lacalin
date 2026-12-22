@@ -4,11 +4,12 @@ package orders
 
 import (
 	"fmt"
+	"net/http"
 	"strings"
 	"uuid"
 
 	"go.laravel.com/db"
-	"go.laravel.com/model"
+	"go.laravel.com/inertia"
 	"go.laravel.com/numeric"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
@@ -16,9 +17,8 @@ import (
 
 	"app/actions"
 	"app/handlers/authn"
-	"app/handlers/products"
 	"app/models"
-	"app/support/scope"
+	"app/services"
 )
 
 type Item struct {
@@ -27,11 +27,13 @@ type Item struct {
 }
 
 type StoreOrder struct {
-	Channel           models.Channel  `json:"channel"`
-	ServiceIdentifier *string         `json:"service_identifier"`
-	ExternalOrderID   *string         `json:"external_order_id"`
-	PromoSubsidy      numeric.Decimal `json:"promo_subsidy"`
-	Items             []Item          `json:"items"`
+	Channel           models.Channel                             `json:"channel"`
+	ServiceIdentifier *string                                    `json:"service_identifier"`
+	ExternalOrderID   *string                                    `json:"external_order_id"`
+	PromoSubsidy      numeric.Decimal                            `json:"promo_subsidy"`
+	PaymentMethod     validation.Sometimes[models.PaymentMethod] `json:"payment_method"`
+	CashReceived      validation.Sometimes[numeric.Decimal]      `json:"cash_received"`
+	Items             []Item                                     `json:"items"`
 }
 
 func (f *StoreOrder) Rules() validation.Rules {
@@ -40,36 +42,31 @@ func (f *StoreOrder) Rules() validation.Rules {
 			models.ChannelDineIn, models.ChannelTakeaway,
 			models.ChannelGoFood, models.ChannelGrabFood, models.ChannelShopeeFood,
 		)),
+		rule.Field(&f.PaymentMethod, rule.In(
+			models.PaymentCash, models.PaymentQRIS, models.PaymentDebit,
+			models.PaymentTransfer, models.PaymentOther,
+		)),
+		rule.Field(&f.CashReceived, rule.Min(0)),
 	)
 }
 
-// Index lists the unified order history, newest first.
+// Index lists the unified order history, newest first. A cashier sees the
+// counter view, without the payout and commission fields.
 func Index(r *web.Request) *web.Response {
 	tenant := authn.CurrentTenant(r)
 
-	var filters struct {
-		Channel string `json:"channel"`
-		Status  string `json:"status"`
-		Q       string `json:"q"`
-	}
+	var filters services.OrderFilters
 	if err := r.QueryInto(&filters); err != nil {
 		return web.Fail(err)
 	}
 
-	query := model.Query[models.Order]().WhereEq("tenant_id", tenant.ID)
-	if filters.Channel != "" {
-		query = query.WhereEq("channel", filters.Channel)
-	}
-	if filters.Status != "" {
-		query = query.WhereEq("status", filters.Status)
-	}
-	if filters.Q != "" {
-		query = query.WhereLike("order_number", "%"+filters.Q+"%", false)
-	}
-
-	rows, err := query.Latest("ordered_at").Limit(100).Get(r)
+	rows, err := services.Orders(r, tenant.ID, filters)
 	if err != nil {
 		return web.Fail(err)
+	}
+
+	if isCashier(r) {
+		return web.JSON(services.POSOrders(rows))
 	}
 
 	return web.JSON(rows)
@@ -79,14 +76,18 @@ func Index(r *web.Request) *web.Response {
 func Show(r *web.Request) *web.Response {
 	tenant := authn.CurrentTenant(r)
 
-	order, err := scope.Route[models.Order](r, tenant.ID, "order")
+	order, guard := orderFromRoute(r, tenant.ID)
+	if guard != nil {
+		return guard
+	}
+
+	items, err := services.OrderItems(r, order.ID)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	items, err := db.Select[models.OrderItem](r, "select * from order_items where order_id = ?", order.ID)
-	if err != nil {
-		return web.Fail(err)
+	if isCashier(r) {
+		return web.JSON(map[string]any{"order": order.WithoutMoney(), "items": items})
 	}
 
 	return web.JSON(map[string]any{"order": order, "items": items})
@@ -94,35 +95,12 @@ func Show(r *web.Request) *web.Response {
 
 // Store runs the atomic checkout and returns the refreshed product stock cards.
 func Store(r *web.Request) *web.Response {
-	tenant := authn.CurrentTenant(r)
-
-	form, err := r.Validate[StoreOrder]()
-	if err != nil {
-		return web.Fail(err)
-	}
-	if guard := validateCart(form); guard != nil {
+	tenant, result, guard := checkout(r)
+	if guard != nil {
 		return guard
 	}
 
-	lines := make([]actions.Line, len(form.Items))
-	for i, item := range form.Items {
-		lines[i] = actions.Line{ProductID: item.ProductID, Quantity: item.Quantity}
-	}
-
-	user := models.CurrentUser(r)
-	result, err := actions.Checkout(r, tenant, actions.CheckoutInput{
-		CashierID:         &user.ID,
-		Channel:           form.Channel,
-		ServiceIdentifier: form.ServiceIdentifier,
-		ExternalOrderID:   form.ExternalOrderID,
-		PromoSubsidy:      form.PromoSubsidy,
-		Lines:             lines,
-	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	stock, err := products.List(r, tenant.ID)
+	stock, err := services.ProductsWithStock(r, tenant.ID)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -132,6 +110,133 @@ func Store(r *web.Request) *web.Response {
 		"items":    result.Items,
 		"products": stock,
 	})
+}
+
+// StorePage runs the POS checkout and flashes the receipt for the POS page to
+// show once the redirect lands.
+func StorePage(r *web.Request) *web.Response {
+	_, result, guard := checkout(r)
+	if guard != nil {
+		return guard
+	}
+
+	inertia.Flash(r, "receipt", map[string]any{
+		"order": result.Order,
+		"items": result.Items,
+	})
+
+	return web.Redirect("/cashier")
+}
+
+// Page renders the unified order history with the active filters.
+func Page(r *web.Request) *web.Response {
+	tenant := authn.CurrentTenant(r)
+
+	var filters services.OrderFilters
+	if err := r.QueryInto(&filters); err != nil {
+		return web.Fail(err)
+	}
+
+	orders, err := services.Orders(r, tenant.ID, filters)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("Owner/Riwayat", inertia.Props{
+		"orders":  orders,
+		"filters": filters,
+	})
+}
+
+func checkout(r *web.Request) (models.Tenant, actions.CheckoutResult, *web.Response) {
+	tenant := authn.CurrentTenant(r)
+
+	form, err := r.Validate[StoreOrder]()
+	if err != nil {
+		return models.Tenant{}, actions.CheckoutResult{}, web.Fail(err)
+	}
+	if guard := validateCart(form); guard != nil {
+		return models.Tenant{}, actions.CheckoutResult{}, guard
+	}
+
+	var cashierID *uuid.UUID
+	if user := models.CurrentUser(r); user != nil {
+		cashierID = &user.ID
+		if user.Role == models.RoleCashier {
+			form.PromoSubsidy = numeric.FromInt(0)
+			form.ExternalOrderID = nil
+		}
+	}
+
+	result, err := actions.Checkout(r, tenant, actions.CheckoutInput{
+		CashierID:         cashierID,
+		Channel:           form.Channel,
+		ServiceIdentifier: form.ServiceIdentifier,
+		ExternalOrderID:   form.ExternalOrderID,
+		PromoSubsidy:      form.PromoSubsidy,
+		PaymentMethod:     paymentMethod(form),
+		CashReceived:      cashReceived(form),
+		Lines:             checkoutLines(form.Items),
+	})
+	if err != nil {
+		return models.Tenant{}, actions.CheckoutResult{}, web.Fail(err)
+	}
+
+	return *tenant, result, nil
+}
+
+// isCashier reports whether the caller holds the counter role, so read handlers
+// can answer with the cashier view of a record instead of the full one.
+func isCashier(r *web.Request) bool {
+	user := models.CurrentUser(r)
+
+	return user != nil && user.Role == models.RoleCashier
+}
+
+// orderFromRoute loads the order named by the route inside the tenant, answering
+// 404 for another tenant's order.
+func orderFromRoute(r *web.Request, tenantID uuid.UUID) (models.Order, *web.Response) {
+	orderID, err := uuid.Parse(r.PathValue("order"))
+	if err != nil {
+		return models.Order{}, web.Abort(http.StatusNotFound)
+	}
+
+	order, err := services.Order(r, tenantID, orderID)
+	if db.IsNotFound(err) {
+		return models.Order{}, web.Abort(http.StatusNotFound)
+	}
+	if err != nil {
+		return models.Order{}, web.Fail(err)
+	}
+
+	return order, nil
+}
+
+func checkoutLines(items []Item) []actions.Line {
+	lines := make([]actions.Line, len(items))
+	for i, item := range items {
+		lines[i] = actions.Line{ProductID: item.ProductID, Quantity: item.Quantity}
+	}
+
+	return lines
+}
+
+// paymentMethod reads the settlement method the cart sent, leaving it empty so
+// the checkout defaults it by channel.
+func paymentMethod(form StoreOrder) models.PaymentMethod {
+	if value, ok := form.PaymentMethod.Get(); ok {
+		return value
+	}
+
+	return ""
+}
+
+func cashReceived(form StoreOrder) *numeric.Decimal {
+	if value, ok := form.CashReceived.Get(); ok {
+		return &value
+	}
+
+	return nil
 }
 
 func validateCart(form StoreOrder) *web.Response {

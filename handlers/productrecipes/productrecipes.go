@@ -8,10 +8,12 @@ import (
 	"uuid"
 
 	"go.laravel.com/db"
+	"go.laravel.com/inertia"
 	"go.laravel.com/numeric"
 	"go.laravel.com/validation"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/handlers/authn"
 	"app/models"
 	"app/support/scope"
@@ -28,52 +30,69 @@ type SyncRecipes struct {
 
 // Update replaces every recipe line for the product in one transaction.
 func Update(r *web.Request) *web.Response {
+	product, items, guard := replaceRecipes(r)
+	if guard != nil {
+		return guard
+	}
+
+	return web.JSON(map[string]any{"product_id": product.ID, "items": items})
+}
+
+// UpdatePage replaces a product's recipe from the catalog form.
+func UpdatePage(r *web.Request) *web.Response {
+	product, _, guard := replaceRecipes(r)
+	if guard != nil {
+		return guard
+	}
+
+	inertia.Flash(r, "success", "Resep "+product.Name+" disimpan.")
+
+	return web.Back()
+}
+
+func replaceRecipes(r *web.Request) (models.Product, []Item, *web.Response) {
 	tenant := authn.CurrentTenant(r)
 
 	product, err := scope.Route[models.Product](r, tenant.ID, "id")
 	if err != nil {
-		return web.Fail(err)
+		return models.Product{}, nil, web.Fail(err)
 	}
 
 	form, err := r.Validate[SyncRecipes]()
 	if err != nil {
-		return web.Fail(err)
+		return models.Product{}, nil, web.Fail(err)
 	}
 
 	invalid := validateItems(form.Items)
 	if len(invalid) > 0 {
-		return web.InvalidErrors(invalid)
+		return models.Product{}, nil, web.InvalidErrors(invalid)
 	}
 
 	materialErrors, err := unownedMaterials(r, tenant.ID, form.Items)
 	if err != nil {
-		return web.Fail(err)
+		return models.Product{}, nil, web.Fail(err)
 	}
 	if len(materialErrors) > 0 {
-		return web.InvalidErrors(materialErrors)
+		return models.Product{}, nil, web.InvalidErrors(materialErrors)
 	}
 
-	err = db.Transaction(r, func(ctx context.Context) error {
-		if _, err := db.Exec(ctx, "delete from product_recipes where product_id = ?", product.ID); err != nil {
-			return err
-		}
-
-		for _, item := range form.Items {
-			if _, err := db.Exec(ctx,
-				"insert into product_recipes (product_id, raw_material_id, quantity_required) values (?, ?, ?)",
-				product.ID, item.RawMaterialID, item.QuantityRequired,
-			); err != nil {
-				return err
-			}
-		}
-
-		return nil
-	})
-	if err != nil {
-		return web.Fail(err)
+	if err := actions.ReplaceRecipes(r, product.ID, recipeLines(form.Items)); err != nil {
+		return models.Product{}, nil, web.Fail(err)
 	}
 
-	return web.JSON(map[string]any{"product_id": product.ID, "items": form.Items})
+	return product, form.Items, nil
+}
+
+func recipeLines(items []Item) []actions.RecipeLine {
+	lines := make([]actions.RecipeLine, 0, len(items))
+	for _, item := range items {
+		lines = append(lines, actions.RecipeLine{
+			RawMaterialID:    item.RawMaterialID,
+			QuantityRequired: item.QuantityRequired,
+		})
+	}
+
+	return lines
 }
 
 func validateItems(items []Item) validation.Errors {

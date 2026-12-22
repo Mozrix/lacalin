@@ -6,6 +6,7 @@ import (
 	"uuid"
 
 	"go.laravel.com/auth"
+	"go.laravel.com/model"
 )
 
 type Role string
@@ -39,6 +40,7 @@ type User struct {
 	PINLockedUntil  *time.Time `json:"-"`
 	Role            Role       `json:"role" db:",default"`
 	IsActive        bool       `json:"is_active" db:",default"`
+	RememberToken   *string    `json:"-"`
 	CreatedAt       time.Time  `json:"created_at" db:",default"`
 
 	Tenant *Tenant `json:"tenant,omitzero" model:"belongs_to"`
@@ -61,7 +63,11 @@ func (u User) AuthPassword() string {
 }
 
 func (u User) AuthRememberToken() string {
-	return ""
+	if u.RememberToken == nil {
+		return ""
+	}
+
+	return *u.RememberToken
 }
 
 func (u User) IsOwner() bool {
@@ -123,4 +129,22 @@ func (u *User) ResetPINFailures() {
 
 func CurrentUser(ctx context.Context) *User {
 	return auth.User[User](ctx)
+}
+
+// Users loads the accounts that may hold a session: a deactivated account, or a
+// cashier switched off by the owner, is signed out on its next request.
+type Users struct {
+	auth.ModelUsers[User]
+}
+
+func (Users) Find(ctx context.Context, id string) (*User, error) {
+	user, err := model.Query[User]().WhereEq("is_active", true).Find(ctx, id)
+
+	return auth.Found(&user, err)
+}
+
+func (Users) FindForLogin(ctx context.Context, email string) (*User, error) {
+	user, err := model.Query[User]().WhereEq("is_active", true).WhereEq("email", email).First(ctx)
+
+	return auth.Found(&user, err)
 }

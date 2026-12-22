@@ -19,6 +19,8 @@ type RawMaterial struct {
 	ID            uuid.UUID       `json:"id"`
 	TenantID      uuid.UUID       `json:"tenant_id"`
 	Name          string          `json:"name"`
+	SKU           *string         `json:"sku"`
+	Category      string          `json:"category" db:",default"`
 	BaseUnit      BaseUnit        `json:"base_unit"`
 	CurrentStock  numeric.Decimal `json:"current_stock" db:",default"`
 	MinStockAlert numeric.Decimal `json:"min_stock_alert" db:",default"`

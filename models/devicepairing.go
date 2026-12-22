@@ -5,9 +5,6 @@ import (
 	"uuid"
 )
 
-// ScopeIngestOnly marks a pairing token that may only push order notifications.
-const ScopeIngestOnly = "INGEST_ONLY"
-
 type DevicePairing struct {
 	ID          uuid.UUID  `json:"id"`
 	TenantID    uuid.UUID  `json:"tenant_id"`

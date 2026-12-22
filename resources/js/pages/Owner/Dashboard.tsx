@@ -1,12 +1,10 @@
-import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Link, router } from '@inertiajs/react';
+import { Link } from '@inertiajs/react';
 import type { ResolvedComponent } from '@inertiajs/react';
 
-import OwnerLayout from '../layouts/OwnerLayout';
-import { apiGet, isAuthenticated } from '../lib/api';
-import type { FinanceReport, Order, RawMaterial } from '../lib/api';
-import { channelLabel, formatClock, formatDay, formatDecimalRupiah } from '../lib/format';
+import OwnerLayout from '@/app/layouts/OwnerLayout';
+import type { FinanceReport, Order, RawMaterial } from '@/shared/lib/types';
+import { channelLabel, formatClock, formatDay, formatDecimalRupiah } from '@/shared/lib/format';
 
 type DayBar = {
     label: string;
@@ -17,6 +15,12 @@ type DayBar = {
     highlight: boolean;
 };
 
+type Props = {
+    finance: FinanceReport;
+    alerts: RawMaterial[];
+    orders: Order[];
+};
+
 const channelBarClass: Record<string, string> = {
     DINE_IN: 'bg-primary-container',
     TAKEAWAY: 'bg-primary-fixed-dim',
@@ -25,52 +29,9 @@ const channelBarClass: Record<string, string> = {
     SHOPEEFOOD: 'bg-secondary',
 };
 
-const Dashboard: ResolvedComponent = () => {
-    const [report, setReport] = useState<FinanceReport | null>(null);
-    const [alerts, setAlerts] = useState<RawMaterial[]>([]);
-    const [orders, setOrders] = useState<Order[]>([]);
-    const [error, setError] = useState<string | null>(null);
-
-    useEffect(() => {
-        if (!isAuthenticated()) {
-            router.visit('/login');
-
-            return;
-        }
-
-        void apiGet<FinanceReport>('/api/v1/reports/finance').then((result) => {
-            if (!result.ok) {
-                setError(result.message);
-
-                if (result.message.includes('Sesi berakhir')) {
-                    router.visit('/login');
-                }
-
-                return;
-            }
-
-            setReport(result.data);
-        });
-
-        void apiGet<RawMaterial[]>('/api/v1/raw-materials').then((result) => {
-            if (result.ok) {
-                setAlerts(
-                    result.data
-                        .filter((material) => Number(material.current_stock) <= Number(material.min_stock_alert))
-                        .slice(0, 3),
-                );
-            }
-        });
-
-        void apiGet<Order[]>('/api/v1/orders').then((result) => {
-            if (result.ok) {
-                setOrders(result.data.slice(0, 3));
-            }
-        });
-    }, []);
-
-    const summary = report?.summary;
-    const week: DayBar[] = (report?.daily ?? []).slice(-7).map((day, index, all) => {
+const Dashboard: ResolvedComponent = ({ finance, alerts, orders }: Props) => {
+    const summary = finance.summary;
+    const week: DayBar[] = finance.daily.slice(-7).map((day, index, all) => {
         const max = Math.max(...all.map((entry) => Number(entry.gross_sales)), 1);
         const gross = Number(day.gross_sales);
         const net = Number(day.net_payout);
@@ -85,19 +46,11 @@ const Dashboard: ResolvedComponent = () => {
         };
     });
 
-    const channels = (report?.channels ?? []).filter((channel) => Number(channel.gross_sales) > 0);
+    const channels = finance.channels.filter((channel) => Number(channel.gross_sales) > 0);
     const maxChannelGross = Math.max(...channels.map((channel) => Number(channel.gross_sales)), 1);
 
     return (
         <>
-            {error && (
-                <div
-                    className="rounded-lg border border-error/40 bg-error-container px-4 py-2.5 font-body-sm text-body-sm text-on-error-container"
-                    role="alert"
-                >
-                    {error}
-                </div>
-            )}
             {/* Row 1: 4 KPI Summary Cards */}
             <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
                 {/* Card 1: Hero Card */}
@@ -185,7 +138,7 @@ const Dashboard: ResolvedComponent = () => {
                         </div>
                         <Link
                             className="font-label-lg text-label-lg text-primary-container hover:underline inline-flex items-center gap-1"
-                            href="/pengaturan"
+                            href="/lapkeu"
                         >
                             Lihat Detail Lapkeu
                             <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
@@ -265,7 +218,7 @@ const Dashboard: ResolvedComponent = () => {
                     </div>
                     <div className="pt-4 mt-4 border-t border-outline-variant/60">
                         <span className="font-label-lg text-label-lg text-on-surface-variant inline-flex items-center gap-1">
-                            Kelola Gudang Bahan Baku via API raw-materials
+                            Kelola persediaan bahan baku di menu Gudang Bahan Baku
                         </span>
                     </div>
                 </div>

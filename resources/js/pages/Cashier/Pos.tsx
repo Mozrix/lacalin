@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, router } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 
-import CashierSidebar from '../components/CashierSidebar';
-import ApiStatusListener from '../components/ApiStatusListener';
-import { apiGet, apiPost, currentSession, isAuthenticated } from '../lib/api';
-import type { Order, OrderItem, ProductStock } from '../lib/api';
-import { formatRupiah, toNumber } from '../lib/format';
-import { productImage } from '../lib/productImage';
+import CashierSidebar from '@/components/pos/CashierSidebar';
+import FlashToast from '@/app/components/FlashToast';
+import type { Order, PageProps, ProductStock, Receipt } from '@/shared/lib/types';
+import { formatRupiah, toNumber } from '@/shared/lib/format';
+import { productImage } from '@/shared/lib/productImage';
 
 type Category = string;
 
@@ -32,9 +31,7 @@ type ReceiptLine = {
     unitPrice: number;
 };
 
-type CheckoutResponse = {
-    order: Order;
-    items: OrderItem[];
+type Props = {
     products: ProductStock[];
 };
 
@@ -97,8 +94,10 @@ function roleBadge(role: string): string {
     }
 }
 
-export default function Kasir() {
-    const [products, setProducts] = useState<Product[]>([]);
+export default function Kasir({ products: productStock }: Props) {
+    const page = usePage<PageProps>();
+    const account = page.props.auth ?? null;
+    const products = useMemo(() => productStock.map(toProduct), [productStock]);
     const [query, setQuery] = useState('');
     const [category, setCategory] = useState<'all' | 'Kopi' | 'Non-Kopi'>('all');
     const [quantities, setQuantities] = useState<Record<string, number>>({});
@@ -106,27 +105,31 @@ export default function Kasir() {
     const [receipt, setReceipt] = useState<{ order: Order; lines: ReceiptLine[] } | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [processing, setProcessing] = useState(false);
-    const [cashierName] = useState(() => currentSession()?.user.full_name ?? 'Kasir');
-    const [roleName] = useState(() => currentSession()?.user.role ?? 'CASHIER');
-    const [businessName] = useState(() => currentSession()?.tenant.business_name ?? 'Toko Anda');
+    const cashierName = account?.user.full_name ?? 'Kasir';
+    const roleName = account?.user.role ?? 'CASHIER';
+    const businessName = account?.tenant.business_name ?? 'Toko Anda';
 
+    // The receipt of a finished sale arrives in the redirect's flash, so the POS
+    // shows it once without keeping it in history.
     useEffect(() => {
-        if (!isAuthenticated()) {
-            router.visit('/login');
+        const flash = page.flash?.receipt;
 
+        if (flash === null || typeof flash !== 'object') {
             return;
         }
 
-        void apiGet<ProductStock[]>('/api/v1/products').then((result) => {
-            if (!result.ok) {
-                setError(result.message);
+        const payload = flash as Receipt;
+        const nameById = new Map(products.map((product) => [product.id, product.name]));
 
-                return;
-            }
-
-            setProducts(result.data.map(toProduct));
+        setReceipt({
+            order: payload.order,
+            lines: (payload.items ?? []).map((item) => ({
+                name: nameById.get(item.product_id) ?? 'Produk',
+                qty: item.quantity,
+                unitPrice: toNumber(item.unit_price_snapshot),
+            })),
         });
-    }, []);
+    }, [page.flash?.receipt, products]);
 
     const visibleProducts = useMemo(() => {
         const term = query.toLowerCase().trim();
@@ -187,7 +190,7 @@ export default function Kasir() {
         return () => window.removeEventListener('keydown', handleKeydown);
     }, [receipt, closeReceipt]);
 
-    async function checkout() {
+    function checkout() {
         if (isEmpty || processing) {
             return;
         }
@@ -195,31 +198,26 @@ export default function Kasir() {
         setProcessing(true);
         setError(null);
 
-        const nameById = new Map(products.map((product) => [product.id, product.name]));
-        const result = await apiPost<CheckoutResponse>('/api/v1/orders', {
-            channel: serviceMeta[service].channel,
-            service_identifier: serviceMeta[service].reference,
-            items: lines.map((line) => ({ product_id: line.product.id, quantity: line.qty })),
-        });
+        const items = lines.map((line) => ({ product_id: line.product.id, quantity: line.qty }));
 
-        setProcessing(false);
-
-        if (!result.ok) {
-            setError(result.message);
-
-            return;
-        }
-
-        setReceipt({
-            order: result.data.order,
-            lines: result.data.items.map((item) => ({
-                name: nameById.get(item.product_id) ?? 'Produk',
-                qty: item.quantity,
-                unitPrice: toNumber(item.unit_price_snapshot),
-            })),
-        });
-        setProducts(result.data.products.map(toProduct));
-        setQuantities({});
+        router.post(
+            '/cashier/orders',
+            {
+                channel: serviceMeta[service].channel,
+                service_identifier: serviceMeta[service].reference,
+                items,
+            },
+            {
+                onSuccess: () => {
+                    setProcessing(false);
+                    setQuantities({});
+                },
+                onError: (errors: Record<string, string>) => {
+                    setProcessing(false);
+                    setError(Object.values(errors)[0] ?? 'Pesanan tidak dapat disimpan.');
+                },
+            },
+        );
     }
 
     function printReceipt() {
@@ -232,8 +230,8 @@ export default function Kasir() {
 
     return (
         <div className="flex h-screen overflow-hidden bg-surface text-on-surface font-body-md text-body-md antialiased selection:bg-primary-fixed selection:text-on-primary-fixed">
-            <CashierSidebar />
-            <ApiStatusListener />
+            <CashierSidebar active="kasir" />
+            <FlashToast />
             {/* Main Shell */}
             <div className="flex flex-1 min-w-0 flex-col h-screen">
                 {/* Top Header */}
@@ -257,7 +255,7 @@ export default function Kasir() {
                         </div>
                         <Link
                             className="w-9 h-9 flex items-center justify-center rounded-lg bg-surface-container-lowest border border-outline-variant text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-all duration-150 active:scale-95"
-                            href="/kasir/lock"
+                            href="/cashier/lock"
                             title="Kunci Layar Kasir"
                         >
                             <span className="material-symbols-outlined text-[20px]">lock</span>
@@ -483,7 +481,7 @@ export default function Kasir() {
                                 className="w-full py-3 px-4 rounded-lg bg-primary-container text-on-primary font-label-lg text-label-lg font-semibold hover:bg-primary transition-all duration-150 active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-primary-container"
                                 disabled={isEmpty || processing}
                                 type="button"
-                                onClick={() => void checkout()}
+                                onClick={() => checkout()}
                             >
                                 <span className="material-symbols-outlined text-[20px]">receipt_long</span>
                                 {processing ? 'Memproses...' : 'Bayar & Cetak Struk'}

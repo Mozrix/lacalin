@@ -1,133 +1,100 @@
 package feature_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"app/tests"
 )
 
-func TestTheLandingPageRenders(t *testing.T) {
-	client := tests.New(t)
-
-	client.Get("/").
-		AssertOK().
-		AssertInertia("Home").
-		AssertTitle("Larisa — Usaha Makin Laris, Laba Makin Tumbuh (Laba Riil Usaha)")
+type inertiaPage struct {
+	path      string
+	component string
+	title     string
 }
 
-func TestTheLoginPageRenders(t *testing.T) {
-	client := tests.New(t)
-
-	client.Get("/login").
-		AssertOK().
-		AssertInertia("Auth/Login").
-		AssertTitle("Masuk — Larisa (Laba Riil Usaha)")
+var inertiaPages = []inertiaPage{
+	{"/", "Public/Home", "Larisa — Usaha Makin Laris, Laba Makin Tumbuh (Laba Riil Usaha)"},
+	{"/login", "Auth/Login", "Masuk — Larisa (Laba Riil Usaha)"},
+	{"/register", "Auth/Register", "Daftar Uji Coba Gratis 14 Hari — Larisa (Laba Riil Usaha)"},
+	{"/pos/terminal", "Public/Terminal", "Larisa — Terminal Kasir"},
 }
 
-func TestTheRegistrationPageRenders(t *testing.T) {
-	client := tests.New(t)
-
-	client.Get("/register").
-		AssertOK().
-		AssertInertia("Auth/Register").
-		AssertTitle("Daftar Uji Coba Gratis 14 Hari — Larisa (Laba Riil Usaha)")
+// signedInPages need a session, so they are asserted as an owner below.
+var signedInPages = []inertiaPage{
+	{"/dashboard", "Owner/Dashboard", "Larisa — Laba Riil Usaha | Dashboard"},
+	{"/produk", "Owner/Produk", "Larisa — Manajemen Produk"},
+	{"/riwayat", "Owner/Riwayat", "Larisa — Riwayat Pesanan"},
+	{"/gudang", "Owner/Gudang", "Larisa — Gudang Bahan Baku"},
+	{"/lapkeu", "Owner/Lapkeu", "Larisa — Lapkeu & Laba Bersih"},
+	{"/pengaturan", "Owner/Pengaturan", "Larisa — Pengaturan Toko & Langganan"},
+	{"/pengaturan/premium", "Owner/PengaturanPremium", "Larisa — Pairing HP Kasir & Auto Ojol"},
+	{"/pengaturan/kasir", "Owner/AksesKasir", "Larisa — Manajemen Kasir & Akses POS"},
+	{"/cashier", "Cashier/Pos", "Larisa — Kasir POS"},
 }
 
-func TestTheOwnerDashboardRenders(t *testing.T) {
-	client := tests.New(t)
+func TestPublicInertiaPagesRender(t *testing.T) {
+	for _, page := range inertiaPages {
+		t.Run(page.component, func(t *testing.T) {
+			client := tests.New(t)
 
-	client.Get("/dashboard").
-		AssertOK().
-		AssertInertia("Dashboard").
-		AssertTitle("Larisa — Laba Riil Usaha | Dashboard")
+			client.Get(page.path).
+				AssertOK().
+				AssertInertia(page.component).
+				AssertTitle(page.title)
+		})
+	}
 }
 
-func TestTheProductPageRenders(t *testing.T) {
-	client := tests.New(t)
+func TestOwnerInertiaPagesRender(t *testing.T) {
+	for _, page := range signedInPages {
+		t.Run(page.component, func(t *testing.T) {
+			client := tests.New(t)
+			owner := register(t, client, "owner@example.com")
 
-	client.Get("/produk").
-		AssertOK().
-		AssertInertia("Produk").
-		AssertTitle("Larisa — Manajemen Produk")
+			client.ActingAs(&owner.User).Get(page.path).
+				AssertOK().
+				AssertInertia(page.component).
+				AssertTitle(page.title)
+			assertPageFile(t, page.component)
+		})
+	}
 }
 
-func TestTheOrderHistoryPageRenders(t *testing.T) {
-	client := tests.New(t)
+// TestCashierInertiaPagesRender opens a cashier shift and checks the screens
+// that belong to the counter: its warehouse and its own transaction history.
+func TestCashierInertiaPagesRender(t *testing.T) {
+	pages := []inertiaPage{
+		{"/cashier/warehouse", "Cashier/Warehouse", "Larisa — Gudang & Stok Kasir"},
+		{"/cashier/transactions", "Cashier/TransactionHistory", "Larisa — Riwayat Transaksi Kasir"},
+		{"/cashier/lock", "Cashier/Lock", "Larisa — Kunci Shift Kasir"},
+	}
 
-	client.Get("/riwayat").
-		AssertOK().
-		AssertInertia("Riwayat").
-		AssertTitle("Larisa — Riwayat Pesanan")
+	for _, page := range pages {
+		t.Run(page.component, func(t *testing.T) {
+			client := tests.New(t)
+			owner := register(t, client, "owner@example.com")
+			cashier := createCashier(t, client, owner.Token, "Kasir Andi", "K01", "123456")
+			terminal := rotateTerminalToken(t, client, owner.Token)
+			openCashierShift(t, client, terminal.TerminalToken, cashier.ID.String(), "123456")
+
+			client.Get(page.path).
+				AssertOK().
+				AssertInertia(page.component).
+				AssertTitle(page.title)
+			assertPageFile(t, page.component)
+		})
+	}
 }
 
-func TestTheWarehousePageRenders(t *testing.T) {
-	client := tests.New(t)
+// assertPageFile keeps Inertia component names honest: the framework only checks
+// resources/js/pages itself, and the pages now live per role.
+func assertPageFile(t *testing.T, component string) {
+	t.Helper()
 
-	client.Get("/gudang").
-		AssertOK().
-		AssertInertia("Gudang").
-		AssertTitle("Larisa — Gudang Bahan Baku")
-}
-
-func TestTheStoreSettingsPageRenders(t *testing.T) {
-	client := tests.New(t)
-
-	client.Get("/pengaturan").
-		AssertOK().
-		AssertInertia("Pengaturan").
-		AssertTitle("Larisa — Pengaturan Toko & Langganan")
-}
-
-func TestThePremiumSettingsPageRenders(t *testing.T) {
-	client := tests.New(t)
-
-	client.Get("/pengaturan/premium").
-		AssertOK().
-		AssertInertia("Pengaturan").
-		AssertTitle("Larisa — Pengaturan Toko & Pairing HP Kasir")
-}
-
-func TestTheCashierManagementPageRenders(t *testing.T) {
-	client := tests.New(t)
-
-	client.Get("/pengaturan/kasir").
-		AssertOK().
-		AssertInertia("Pengaturan/Kasir").
-		AssertTitle("Larisa — Manajemen Kasir & Akses POS")
-}
-
-func TestTheTerminalPOSPageRenders(t *testing.T) {
-	client := tests.New(t)
-
-	client.Get("/pos/terminal").
-		AssertOK().
-		AssertInertia("Pos/Terminal").
-		AssertTitle("Larisa — Terminal Kasir")
-}
-
-func TestTheCashierShellRenders(t *testing.T) {
-	client := tests.New(t)
-
-	client.Get("/kasir").
-		AssertOK().
-		AssertInertia("Kasir").
-		AssertTitle("Larisa — Kasir POS")
-}
-
-func TestTheCashierLockScreenRenders(t *testing.T) {
-	client := tests.New(t)
-
-	client.Get("/kasir/lock").
-		AssertOK().
-		AssertInertia("Kasir/Lock").
-		AssertTitle("Larisa — Kunci Shift Kasir")
-}
-
-func TestTheSuperAdminShellRenders(t *testing.T) {
-	client := tests.New(t)
-
-	client.Get("/admin").
-		AssertOK().
-		AssertInertia("Admin").
-		AssertTitle("Larisa — Super Admin")
+	path := filepath.Join("..", "..", "resources", "js", "pages", filepath.FromSlash(component)+".tsx")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("expected the Inertia page %q at %s: %v", component, path, err)
+	}
 }

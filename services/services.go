@@ -1,3 +1,6 @@
+// Package services holds the read models, queries, and resolved views shared by
+// the JSON API handlers and the Inertia page handlers, so one business rule has
+// one home. Multi-step writes live in package actions.
 package services
 
 import (

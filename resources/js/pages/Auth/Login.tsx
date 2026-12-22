@@ -1,48 +1,24 @@
 import { useState } from 'react';
-import type { FormEvent } from 'react';
-import { Link, router } from '@inertiajs/react';
-
-import { formValue, postJson, storeSession } from '../../lib/api';
-import type { Session } from '../../lib/api';
+import { Link, useForm } from '@inertiajs/react';
 
 type Mode = 'owner' | 'cashier';
 
 export default function Login() {
     const [mode, setMode] = useState<Mode>('owner');
     const [showPassword, setShowPassword] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [processing, setProcessing] = useState(false);
+    const form = useForm({ email: '', password: '' });
 
     const ownerActive = mode === 'owner';
+    const error = form.errors.email ?? form.errors.password ?? null;
 
-    async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        setError(null);
 
-        if (!ownerActive) {
-            setError('Masuk sebagai kasir dengan PIN shift belum tersedia.');
-
+        if (form.processing) {
             return;
         }
 
-        const form = new FormData(event.currentTarget);
-        const email = formValue(form, 'email');
-        const password = formValue(form, 'password');
-
-        setProcessing(true);
-
-        const result = await postJson<Session>('/api/v1/auth/login', { email, password });
-
-        setProcessing(false);
-
-        if (!result.ok) {
-            setError(result.message);
-
-            return;
-        }
-
-        storeSession(result.data);
-        router.visit(result.data.user.role === 'CASHIER' ? '/kasir' : '/dashboard');
+        form.post('/login');
     }
 
     return (
@@ -167,7 +143,9 @@ export default function Login() {
                                     placeholder="nama@usahakamu.id"
                                     required
                                     type="email"
+                                    value={form.data.email}
                                     disabled={!ownerActive}
+                                    onChange={(event) => form.setData('email', event.target.value)}
                                 />
                             </div>
                             <div>
@@ -185,7 +163,9 @@ export default function Login() {
                                         placeholder="Masukkan kata sandi"
                                         required
                                         type={showPassword ? 'text' : 'password'}
+                                        value={form.data.password}
                                         disabled={!ownerActive}
+                                        onChange={(event) => form.setData('password', event.target.value)}
                                     />
                                     <button
                                         aria-label="Tampilkan kata sandi"
@@ -202,40 +182,17 @@ export default function Login() {
                         </div>
                         {/* Cashier PIN Fields (Hidden by default) */}
                         <div className={ownerActive ? 'space-y-4 hidden' : 'space-y-4'}>
-                            <div>
-                                <label
-                                    className="block font-label-lg text-label-lg text-on-surface mb-1.5"
-                                    htmlFor="outlet-code"
-                                >
-                                    Kode Outlet
-                                </label>
-                                <input
-                                    className="w-full h-10 px-3 rounded-lg bg-surface-container-lowest border border-outline-variant text-on-surface placeholder:text-outline font-body-md text-body-md focus:outline-none focus:border-primary-container focus:ring-2 focus:ring-primary-container/15 transition-colors"
-                                    id="outlet-code"
-                                    name="outlet_code"
-                                    placeholder="Contoh: KOP-JKT01"
-                                    type="text"
-                                    disabled={ownerActive}
-                                />
+                            <div className="rounded-lg border border-primary-fixed-dim bg-primary-fixed/40 px-3.5 py-3 font-body-sm text-body-sm text-on-primary-fixed-variant">
+                                Kasir masuk lewat Terminal POS dengan PIN shift. Minta pemilik usaha membuat token
+                                terminal, lalu buka halaman terminal.
                             </div>
-                            <div>
-                                <label
-                                    className="block font-label-lg text-label-lg text-on-surface mb-1.5"
-                                    htmlFor="pin-shift"
-                                >
-                                    PIN Shift Kasir (6 Digit)
-                                </label>
-                                <input
-                                    className="w-full h-10 px-3 rounded-lg bg-surface-container-lowest border border-outline-variant text-on-surface placeholder:text-outline font-body-md text-body-md tracking-widest tabular-nums focus:outline-none focus:border-primary-container focus:ring-2 focus:ring-primary-container/15 transition-colors"
-                                    id="pin-shift"
-                                    inputMode="numeric"
-                                    maxLength={6}
-                                    name="pin_shift"
-                                    placeholder="••••••"
-                                    type="password"
-                                    disabled={ownerActive}
-                                />
-                            </div>
+                            <Link
+                                className="w-full h-11 rounded-lg bg-primary-container hover:bg-primary text-on-primary font-label-lg text-label-lg font-semibold transition-colors duration-150 flex items-center justify-center gap-2"
+                                href="/pos/terminal"
+                            >
+                                <span className="material-symbols-outlined text-[18px]">point_of_sale</span>
+                                <span>Buka Terminal POS</span>
+                            </Link>
                         </div>
                         {/* Utility Row */}
                         <div className="flex items-center justify-between pt-1">
@@ -264,13 +221,13 @@ export default function Login() {
                         <button
                             className="w-full h-11 rounded-lg bg-primary-container hover:bg-primary text-on-primary font-label-lg text-label-lg font-semibold transition-colors duration-150 flex items-center justify-center gap-2 mt-2 disabled:opacity-70"
                             type="submit"
-                            disabled={processing}
+                            disabled={form.processing || !ownerActive}
                         >
                             <span>Masuk ke Dashboard</span>
                             <span
-                                className={`material-symbols-outlined text-[18px] ${processing ? 'animate-spin' : ''}`}
+                                className={`material-symbols-outlined text-[18px] ${form.processing ? 'animate-spin' : ''}`}
                             >
-                                {processing ? 'progress_activity' : 'arrow_forward'}
+                                {form.processing ? 'progress_activity' : 'arrow_forward'}
                             </span>
                         </button>
                     </form>

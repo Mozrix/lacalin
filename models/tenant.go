@@ -15,6 +15,14 @@ const (
 	TierPremium SubscriptionTier = "PREMIUM"
 )
 
+// TenantStatus is the super admin's view of whether a tenant may trade.
+type TenantStatus string
+
+const (
+	TenantActive    TenantStatus = "ACTIVE"
+	TenantSuspended TenantStatus = "SUSPENDED"
+)
+
 // TierRank orders plans so a route can require a minimum tier.
 func TierRank(tier SubscriptionTier) int {
 	switch tier {
@@ -40,11 +48,20 @@ type Tenant struct {
 	ShopeeFoodCommissionPct   numeric.Decimal  `json:"shopeefood_commission_pct" db:"shopeefood_commission_pct,default"`
 	POSTerminalTokenHash      *string          `json:"-"`
 	POSTerminalTokenUpdatedAt *time.Time       `json:"pos_terminal_token_updated_at"`
+	IsActive                  bool             `json:"is_active" db:",default"`
 	CreatedAt                 time.Time        `json:"created_at" db:",default"`
 }
 
 func (Tenant) TableName() string {
 	return "tenants"
+}
+
+func (t Tenant) Status() TenantStatus {
+	if t.IsActive {
+		return TenantActive
+	}
+
+	return TenantSuspended
 }
 
 func (t Tenant) IsPremium() bool {
@@ -61,5 +78,31 @@ func (t Tenant) CommissionFor(channel Channel) numeric.Decimal {
 		return t.ShopeeFoodCommissionPct
 	default:
 		return numeric.FromInt(0)
+	}
+}
+
+// TenantProfile is the tenant as a cashier may see it: the shop's identity and
+// plan state, without the tax rates and channel commissions that describe the
+// owner's margins.
+type TenantProfile struct {
+	ID                    uuid.UUID        `json:"id"`
+	BusinessName          string           `json:"business_name"`
+	SubscriptionTier      SubscriptionTier `json:"subscription_tier"`
+	TrialEndsAt           time.Time        `json:"trial_ends_at"`
+	SubscriptionExpiresAt *time.Time       `json:"subscription_expires_at"`
+	IsActive              bool             `json:"is_active"`
+	CreatedAt             time.Time        `json:"created_at"`
+}
+
+// Profile narrows a tenant to the fields a cashier may see.
+func (t Tenant) Profile() TenantProfile {
+	return TenantProfile{
+		ID:                    t.ID,
+		BusinessName:          t.BusinessName,
+		SubscriptionTier:      t.SubscriptionTier,
+		TrialEndsAt:           t.TrialEndsAt,
+		SubscriptionExpiresAt: t.SubscriptionExpiresAt,
+		IsActive:              t.IsActive,
+		CreatedAt:             t.CreatedAt,
 	}
 }

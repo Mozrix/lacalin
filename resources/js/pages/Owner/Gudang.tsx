@@ -3,10 +3,9 @@ import type { ReactNode } from 'react';
 import type { ResolvedComponent } from '@inertiajs/react';
 import { router } from '@inertiajs/react';
 
-import OwnerLayout from '../layouts/OwnerLayout';
-import { apiGet, apiPost, apiPut, isAuthenticated } from '../lib/api';
-import type { ProductStock, RawMaterial } from '../lib/api';
-import { toNumber } from '../lib/format';
+import OwnerLayout from '@/app/layouts/OwnerLayout';
+import type { ProductStock, RawMaterial, RestockRequestRow } from '@/shared/lib/types';
+import { formatClock, toNumber } from '@/shared/lib/format';
 
 type BaseUnit = 'gram' | 'ml' | 'pcs';
 type StockUnit = 'Liter' | 'ml' | 'Kg' | 'Gram';
@@ -27,6 +26,12 @@ type RecipeRow = {
     checked: boolean;
 };
 
+type Props = {
+    materials: RawMaterial[];
+    products: ProductStock[];
+    restock_requests: RestockRequestRow[];
+};
+
 const stockUnits: StockUnit[] = ['Liter', 'ml', 'Kg', 'Gram'];
 
 const unitLabel: Record<BaseUnit, string> = { gram: 'gr', ml: 'ml', pcs: 'pcs' };
@@ -36,6 +41,20 @@ const defaultDose = 100;
 const statusBadge: Record<StockStatus, string> = {
     aman: 'bg-primary-fixed/60 text-on-primary-fixed',
     menipis: 'bg-error-container text-on-error-container',
+};
+
+const urgencyLabel: Record<RestockRequestRow['urgency'], string> = {
+    LOW: 'Rendah',
+    NORMAL: 'Normal',
+    HIGH: 'Tinggi',
+    URGENT: 'Mendesak',
+};
+
+const urgencyBadge: Record<RestockRequestRow['urgency'], string> = {
+    LOW: 'bg-surface-container-high text-on-surface-variant',
+    NORMAL: 'bg-secondary-fixed text-on-secondary-fixed',
+    HIGH: 'bg-tertiary-fixed text-on-tertiary-fixed-variant',
+    URGENT: 'bg-error-container text-on-error-container',
 };
 
 function toBase(qty: number, unit: StockUnit): { value: number; baseUnit: 'gram' | 'ml' } {
@@ -74,12 +93,9 @@ function materialStatus(material: MaterialRow): StockStatus {
     return material.stock <= material.minStock ? 'menipis' : 'aman';
 }
 
-const Gudang: ResolvedComponent = () => {
-    const [materials, setMaterials] = useState<MaterialRow[]>([]);
-    const [products, setProducts] = useState<ProductStock[]>([]);
-    const [loading, setLoading] = useState(true);
+const Gudang: ResolvedComponent = ({ materials: materialRows, products, restock_requests }: Props) => {
+    const materials = useMemo(() => materialRows.map(toMaterial), [materialRows]);
     const [error, setError] = useState<string | null>(null);
-    const [toast, setToast] = useState<string | null>(null);
 
     const [formOpen, setFormOpen] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -98,52 +114,6 @@ const Gudang: ResolvedComponent = () => {
     const [restockTarget, setRestockTarget] = useState<MaterialRow | null>(null);
     const [restockQty, setRestockQty] = useState('');
     const [restocking, setRestocking] = useState(false);
-
-    const load = useCallback(async () => {
-        const [materialsResult, productsResult] = await Promise.all([
-            apiGet<RawMaterial[]>('/api/v1/raw-materials'),
-            apiGet<ProductStock[]>('/api/v1/products'),
-        ]);
-
-        setLoading(false);
-
-        if (!materialsResult.ok) {
-            setError(materialsResult.message);
-
-            if (materialsResult.message.includes('Sesi berakhir')) {
-                router.visit('/login');
-            }
-
-            return;
-        }
-
-        setError(null);
-        setMaterials(materialsResult.data.map(toMaterial));
-
-        if (productsResult.ok) {
-            setProducts(productsResult.data);
-        }
-    }, []);
-
-    useEffect(() => {
-        if (!isAuthenticated()) {
-            router.visit('/login');
-
-            return;
-        }
-
-        void load();
-    }, [load]);
-
-    useEffect(() => {
-        if (toast === null) {
-            return;
-        }
-
-        const timer = window.setTimeout(() => setToast(null), 3000);
-
-        return () => window.clearTimeout(timer);
-    }, [toast]);
 
     const modalOpen = formOpen || editTarget !== null || restockTarget !== null;
 
@@ -230,7 +200,7 @@ const Gudang: ResolvedComponent = () => {
         setRows((current) => current.map((row) => ({ ...row, checked: nextChecked })));
     }, [allChecked]);
 
-    async function handleSave() {
+    function handleSave() {
         const name = draftName.trim();
 
         if (!name) {
@@ -258,28 +228,31 @@ const Gudang: ResolvedComponent = () => {
             quantity_required: quantity,
         }));
 
-        const result = await apiPost<RawMaterial>('/api/v1/raw-materials', {
-            name,
-            base_unit: baseStock.baseUnit,
-            current_stock: baseStock.value,
-            min_stock_alert: Number(draftMinStock) || 0,
-            recipes,
-        });
-
-        setSaving(false);
-
-        if (!result.ok) {
-            setError(result.message);
-
-            return;
-        }
-
-        setFormOpen(false);
-        setToast(`Bahan ${result.data.name} tersimpan.`);
-        void load();
+        router.post(
+            '/gudang',
+            {
+                name,
+                base_unit: baseStock.baseUnit,
+                current_stock: baseStock.value,
+                min_stock_alert: Number(draftMinStock) || 0,
+                recipes,
+            },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setSaving(false);
+                    setFormOpen(false);
+                    setRows([]);
+                },
+                onError: (errors: Record<string, string>) => {
+                    setSaving(false);
+                    setError(Object.values(errors)[0] ?? 'Bahan baku tidak dapat disimpan.');
+                },
+            },
+        );
     }
 
-    async function handleEdit() {
+    function handleEdit() {
         if (editTarget === null) {
             return;
         }
@@ -295,25 +268,24 @@ const Gudang: ResolvedComponent = () => {
         setEditing(true);
         setError(null);
 
-        const result = await apiPut<RawMaterial>(`/api/v1/raw-materials/${editTarget.id}`, {
-            name,
-            min_stock_alert: Number(editMinStock) || 0,
-        });
-
-        setEditing(false);
-
-        if (!result.ok) {
-            setError(result.message);
-
-            return;
-        }
-
-        setEditTarget(null);
-        setToast(`Bahan ${result.data.name} diperbarui.`);
-        void load();
+        router.put(
+            `/gudang/${editTarget.id}`,
+            { name, min_stock_alert: Number(editMinStock) || 0 },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setEditing(false);
+                    setEditTarget(null);
+                },
+                onError: (errors: Record<string, string>) => {
+                    setEditing(false);
+                    setError(Object.values(errors)[0] ?? 'Bahan baku tidak dapat diperbarui.');
+                },
+            },
+        );
     }
 
-    async function handleRestock() {
+    function handleRestock() {
         if (restockTarget === null) {
             return;
         }
@@ -329,19 +301,21 @@ const Gudang: ResolvedComponent = () => {
         setRestocking(true);
         setError(null);
 
-        const result = await apiPost<RawMaterial>(`/api/v1/raw-materials/${restockTarget.id}/restocks`, { quantity });
-
-        setRestocking(false);
-
-        if (!result.ok) {
-            setError(result.message);
-
-            return;
-        }
-
-        setRestockTarget(null);
-        setToast(`Stok ${result.data.name} diperbarui.`);
-        void load();
+        router.post(
+            `/gudang/${restockTarget.id}/restock`,
+            { quantity },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setRestocking(false);
+                    setRestockTarget(null);
+                },
+                onError: (errors: Record<string, string>) => {
+                    setRestocking(false);
+                    setError(Object.values(errors)[0] ?? 'Stok tidak dapat ditambah.');
+                },
+            },
+        );
     }
     return (
         <>
@@ -434,13 +408,92 @@ const Gudang: ResolvedComponent = () => {
                                     </tr>
                                 );
                             })}
-                            {!loading && materials.length === 0 && (
+                            {materials.length === 0 && (
                                 <tr>
                                     <td
                                         className="py-8 px-6 text-center font-body-sm text-body-sm text-on-surface-variant"
                                         colSpan={4}
                                     >
                                         Belum ada bahan baku. Tekan “Tambah Bahan Baku” untuk memulai.
+                                    </td>
+                                </tr>
+                            )}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+            <section className="bg-surface-container-lowest border border-outline-variant rounded-xl shadow-sm overflow-hidden">
+                <div className="px-6 py-4 border-b border-outline-variant flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface-container-low">
+                    <div>
+                        <span className="font-title-md text-title-md text-on-surface">
+                            Pengajuan Restock dari Kasir
+                        </span>
+                        <p className="font-body-sm text-body-sm text-on-surface-variant">
+                            Daftar bahan yang diminta kasir untuk segera dibeli.
+                        </p>
+                    </div>
+                    <span className="font-label-md text-label-md text-on-surface-variant">
+                        {restock_requests.length} menunggu
+                    </span>
+                </div>
+                <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                        <thead>
+                            <tr className="bg-surface-container-low border-b border-outline-variant">
+                                <th className="py-3 px-6 font-label-sm text-label-sm text-on-surface-variant uppercase">
+                                    Bahan Baku
+                                </th>
+                                <th className="py-3 px-6 font-label-sm text-label-sm text-on-surface-variant uppercase">
+                                    Jumlah Diminta
+                                </th>
+                                <th className="py-3 px-6 font-label-sm text-label-sm text-on-surface-variant uppercase">
+                                    Urgensi
+                                </th>
+                                <th className="py-3 px-6 font-label-sm text-label-sm text-on-surface-variant uppercase">
+                                    Diminta Oleh
+                                </th>
+                                <th className="py-3 px-6 font-label-sm text-label-sm text-on-surface-variant uppercase">
+                                    Catatan
+                                </th>
+                                <th className="py-3 px-6 font-label-sm text-label-sm text-on-surface-variant uppercase">
+                                    Waktu
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-outline-variant/60">
+                            {restock_requests.map((request) => (
+                                <tr className="hover:bg-surface-container-low/60 transition-colors" key={request.id}>
+                                    <td className="py-4 px-6 font-body-md text-body-md font-medium text-on-surface">
+                                        {request.material_name}
+                                    </td>
+                                    <td className="py-4 px-6 font-body-md text-body-md text-on-surface tabular-nums">
+                                        {formatNumber(toNumber(request.requested_qty))} {unitLabel[request.unit]}
+                                    </td>
+                                    <td className="py-4 px-6">
+                                        <span
+                                            className={`px-2.5 py-1 rounded-lg font-label-md text-label-md ${urgencyBadge[request.urgency]}`}
+                                        >
+                                            {urgencyLabel[request.urgency]}
+                                        </span>
+                                    </td>
+                                    <td className="py-4 px-6 font-body-md text-body-md text-on-surface-variant">
+                                        {request.requested_by_name ?? '—'}
+                                    </td>
+                                    <td className="py-4 px-6 font-body-sm text-body-sm text-on-surface-variant">
+                                        {request.note ?? '—'}
+                                    </td>
+                                    <td className="py-4 px-6 font-body-sm text-body-sm text-on-surface-variant tabular-nums">
+                                        {formatClock(request.created_at)}
+                                    </td>
+                                </tr>
+                            ))}
+                            {restock_requests.length === 0 && (
+                                <tr>
+                                    <td
+                                        className="py-8 px-6 text-center font-body-sm text-body-sm text-on-surface-variant"
+                                        colSpan={6}
+                                    >
+                                        Tidak ada pengajuan restock yang menunggu.
                                     </td>
                                 </tr>
                             )}
@@ -729,7 +782,7 @@ const Gudang: ResolvedComponent = () => {
                                 className="px-5 py-2.5 rounded-lg bg-primary-container text-on-primary font-label-lg text-label-lg hover:bg-primary transition-colors shadow-sm active:scale-95 disabled:opacity-70"
                                 type="button"
                                 disabled={saving}
-                                onClick={() => void handleSave()}
+                                onClick={() => handleSave()}
                             >
                                 {saving ? 'Menyimpan...' : 'Simpan Bahan & Aktifkan Resep'}
                             </button>
@@ -825,7 +878,7 @@ const Gudang: ResolvedComponent = () => {
                                 className="px-4 py-2 rounded-lg bg-primary-container text-on-primary hover:bg-primary font-label-lg text-label-lg transition-colors disabled:opacity-70"
                                 type="button"
                                 disabled={editing}
-                                onClick={() => void handleEdit()}
+                                onClick={() => handleEdit()}
                             >
                                 {editing ? 'Menyimpan...' : 'Simpan Perubahan'}
                             </button>
@@ -910,18 +963,12 @@ const Gudang: ResolvedComponent = () => {
                                 className="px-4 py-2 rounded-lg bg-primary-container text-on-primary hover:bg-primary font-label-lg text-label-lg transition-colors disabled:opacity-70"
                                 type="button"
                                 disabled={restocking}
-                                onClick={() => void handleRestock()}
+                                onClick={() => handleRestock()}
                             >
                                 {restocking ? 'Menyimpan...' : 'Tambah Stok'}
                             </button>
                         </div>
                     </div>
-                </div>
-            )}
-            {toast !== null && (
-                <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl bg-primary-container text-on-primary shadow-lg font-body-sm text-body-sm">
-                    <span className="material-symbols-outlined text-[18px] text-primary-fixed">check_circle</span>
-                    <span>{toast}</span>
                 </div>
             )}
         </>

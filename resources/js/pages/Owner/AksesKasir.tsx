@@ -1,16 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link, router } from '@inertiajs/react';
+import { useEffect, useState } from 'react';
+import { Link, router, usePage } from '@inertiajs/react';
 
-import CashierFormDialog from '../../components/cashiers/CashierFormDialog';
-import type { CashierFormInput } from '../../components/cashiers/CashierFormDialog';
-import CashierTable from '../../components/cashiers/CashierTable';
-import ResetPinDialog from '../../components/cashiers/ResetPinDialog';
-import TerminalTokenCard from '../../components/cashiers/TerminalTokenCard';
-import ConfirmDialog from '../../components/ui/ConfirmDialog';
-import OwnerLayout from '../../layouts/OwnerLayout';
-import { apiDelete, apiGet, apiPost, apiPut, clearSession, currentSession, isAuthenticated } from '../../lib/api';
-import type { Cashier, TerminalToken } from '../../lib/api';
-import { readTerminalToken, storeTerminalToken, terminalUrlFor } from '../../lib/terminal';
+import CashierFormDialog from '@/components/cashiers/CashierFormDialog';
+import type { CashierFormInput } from '@/components/cashiers/CashierFormDialog';
+import CashierTable from '@/components/cashiers/CashierTable';
+import ResetPinDialog from '@/components/cashiers/ResetPinDialog';
+import TerminalTokenCard from '@/components/cashiers/TerminalTokenCard';
+import ConfirmDialog from '@/shared/components/ui/ConfirmDialog';
+import OwnerLayout from '@/app/layouts/OwnerLayout';
+import type { Cashier, PageProps, TerminalToken } from '@/shared/lib/types';
 
 type DialogState =
     | { kind: 'closed' }
@@ -19,70 +17,49 @@ type DialogState =
     | { kind: 'reset-pin'; cashier: Cashier }
     | { kind: 'delete'; cashier: Cashier };
 
-function sortedByName(cashiers: Cashier[]): Cashier[] {
-    return [...cashiers].sort((left, right) => left.full_name.localeCompare(right.full_name));
+type Props = {
+    cashiers: Cashier[];
+};
+
+function storedTerminal(value: unknown): TerminalToken | null {
+    if (value === null || typeof value !== 'object') {
+        return null;
+    }
+
+    const token = value as Partial<TerminalToken>;
+
+    if (typeof token.terminal_url !== 'string') {
+        return null;
+    }
+
+    return {
+        terminal_token: typeof token.terminal_token === 'string' ? token.terminal_token : '',
+        terminal_url: token.terminal_url,
+    };
 }
 
-function replaceCashier(cashiers: Cashier[], updated: Cashier): Cashier[] {
-    return sortedByName(cashiers.map((cashier) => (cashier.id === updated.id ? updated : cashier)));
-}
-
-function storedTerminal(): TerminalToken | null {
-    const token = readTerminalToken();
-
-    return token === null ? null : { terminal_token: token, terminal_url: terminalUrlFor(token) };
-}
-
-export default function KasirManagement() {
-    const [cashiers, setCashiers] = useState<Cashier[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
-    const [toast, setToast] = useState<string | null>(null);
+export default function KasirManagement({ cashiers }: Props) {
+    const page = usePage<PageProps>();
     const [dialog, setDialog] = useState<DialogState>({ kind: 'closed' });
     const [dialogError, setDialogError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     const [busyId, setBusyId] = useState<string | null>(null);
-    const [terminal] = useState<TerminalToken | null>(() => storedTerminal());
+    const [terminal, setTerminal] = useState<TerminalToken | null>(null);
     const [copied, setCopied] = useState(false);
     const [rotating, setRotating] = useState(false);
     const [rotateOpen, setRotateOpen] = useState(false);
 
-    const businessName = currentSession()?.tenant.business_name ?? 'Toko Anda';
+    const businessName = page.props.auth?.tenant.business_name ?? 'Toko Anda';
 
-    const loadCashiers = useCallback(async () => {
-        setLoading(true);
-        const result = await apiGet<{ cashiers: Cashier[] }>('/api/v1/cashiers');
-        setLoading(false);
-
-        if (!result.ok) {
-            setError(result.message);
-
-            return;
-        }
-
-        setCashiers(sortedByName(result.data.cashiers));
-        setError(null);
-    }, []);
-
+    // The rotated token is shown once, so it arrives in the redirect's flash and
+    // never in the page props.
     useEffect(() => {
-        if (!isAuthenticated()) {
-            router.visit('/login');
+        const token = storedTerminal(page.flash?.terminal_token);
 
-            return;
+        if (token !== null) {
+            setTerminal(token);
         }
-
-        void loadCashiers();
-    }, [loadCashiers]);
-
-    useEffect(() => {
-        if (toast === null) {
-            return;
-        }
-
-        const timer = window.setTimeout(() => setToast(null), 3500);
-
-        return () => window.clearTimeout(timer);
-    }, [toast]);
+    }, [page.flash?.terminal_token]);
 
     useEffect(() => {
         if (!copied) {
@@ -99,29 +76,31 @@ export default function KasirManagement() {
         setDialog(next);
     }
 
-    async function handleSave(input: CashierFormInput) {
+    function handleSave(input: CashierFormInput) {
         const editing = dialog.kind === 'edit' ? dialog.cashier : null;
 
         setSaving(true);
         setDialogError(null);
 
-        const result = editing
-            ? await apiPut<Cashier>(`/api/v1/cashiers/${editing.id}`, input)
-            : await apiPost<Cashier>('/api/v1/cashiers', input);
+        const options = {
+            preserveScroll: true,
+            onSuccess: () => {
+                setSaving(false);
+                setDialog({ kind: 'closed' });
+            },
+            onError: (errors: Record<string, string>) => {
+                setSaving(false);
+                setDialogError(errors.cashier_code ?? errors.full_name ?? errors.pin ?? 'Data kasir tidak valid.');
+            },
+        };
 
-        setSaving(false);
-
-        if (!result.ok) {
-            setDialogError(result.message);
+        if (editing === null) {
+            router.post('/pengaturan/kasir', input, options);
 
             return;
         }
 
-        setCashiers((current) =>
-            editing === null ? sortedByName([...current, result.data]) : replaceCashier(current, result.data),
-        );
-        setDialog({ kind: 'closed' });
-        setToast(editing === null ? `Akun kasir ${result.data.full_name} dibuat.` : 'Akun kasir diperbarui.');
+        router.put(`/pengaturan/kasir/${editing.id}`, input, options);
     }
 
     async function handleResetPin(pin: string) {
@@ -130,92 +109,72 @@ export default function KasirManagement() {
         }
 
         const cashier = dialog.cashier;
-
         setSaving(true);
         setDialogError(null);
 
-        const result = await apiPut<Cashier>(`/api/v1/cashiers/${cashier.id}`, { pin });
-
-        setSaving(false);
-
-        if (!result.ok) {
-            setDialogError(result.message);
-
-            return;
-        }
-
-        setCashiers((current) => replaceCashier(current, result.data));
-        setDialog({ kind: 'closed' });
-        setToast(`PIN ${cashier.full_name} berhasil direset.`);
+        router.put(
+            `/pengaturan/kasir/${cashier.id}`,
+            { pin },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setSaving(false);
+                    setDialog({ kind: 'closed' });
+                },
+                onError: (errors: Record<string, string>) => {
+                    setSaving(false);
+                    setDialogError(errors.pin ?? 'PIN tidak dapat disimpan.');
+                },
+            },
+        );
     }
 
-    async function handleDelete() {
+    function handleDelete() {
         if (dialog.kind !== 'delete') {
             return;
         }
 
         const cashier = dialog.cashier;
-
         setSaving(true);
         setDialogError(null);
 
-        const result = await apiDelete<{ id: string; deactivated: boolean }>(`/api/v1/cashiers/${cashier.id}`);
-
-        setSaving(false);
-
-        if (!result.ok) {
-            setDialogError(result.message);
-
-            return;
-        }
-
-        if (result.data.deactivated) {
-            setCashiers((current) =>
-                current.map((row) => (row.id === cashier.id ? { ...row, is_active: false } : row)),
-            );
-            setToast(`${cashier.full_name} dinonaktifkan. Riwayat transaksinya tetap tersimpan.`);
-        } else {
-            setCashiers((current) => current.filter((row) => row.id !== cashier.id));
-            setToast(`Akun kasir ${cashier.full_name} dihapus.`);
-        }
-
-        setDialog({ kind: 'closed' });
+        router.delete(`/pengaturan/kasir/${cashier.id}`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setSaving(false);
+                setDialog({ kind: 'closed' });
+            },
+            onError: () => {
+                setSaving(false);
+                setDialogError('Akun kasir tidak dapat dihapus.');
+            },
+        });
     }
 
-    async function handleToggleActive(cashier: Cashier) {
+    function handleToggleActive(cashier: Cashier) {
         setBusyId(cashier.id);
 
-        const result = await apiPut<Cashier>(`/api/v1/cashiers/${cashier.id}`, { is_active: !cashier.is_active });
-
-        setBusyId(null);
-
-        if (!result.ok) {
-            setError(result.message);
-
-            return;
-        }
-
-        setCashiers((current) => replaceCashier(current, result.data));
-        setToast(result.data.is_active ? `${cashier.full_name} diaktifkan.` : `${cashier.full_name} dinonaktifkan.`);
+        router.put(
+            `/pengaturan/kasir/${cashier.id}`,
+            { is_active: !cashier.is_active },
+            {
+                preserveScroll: true,
+                onFinish: () => setBusyId(null),
+            },
+        );
     }
 
-    async function handleRotateToken() {
+    function handleRotateToken() {
         setRotating(true);
-        setDialogError(null);
 
-        const result = await apiPost<TerminalToken>('/api/v1/cashiers/terminal-token/rotate', {});
-
-        setRotating(false);
-
-        if (!result.ok) {
-            setDialogError(result.message);
-
-            return;
-        }
-
-        storeTerminalToken(result.data.terminal_token);
-        clearSession();
-        window.location.assign('/pos/terminal');
+        router.post(
+            '/pengaturan/kasir/terminal-token',
+            {},
+            {
+                preserveScroll: true,
+                onFinish: () => setRotating(false),
+            },
+        );
     }
 
     async function handleCopy() {
@@ -223,17 +182,11 @@ export default function KasirManagement() {
             return;
         }
 
-        if (navigator.clipboard === undefined) {
-            setError('Browser tidak mendukung penyalinan otomatis. Salin URL secara manual.');
-
-            return;
-        }
-
         try {
             await navigator.clipboard.writeText(terminal.terminal_url);
             setCopied(true);
         } catch {
-            setError('Tidak dapat menyalin link. Salin URL secara manual.');
+            setDialogError('Tidak dapat menyalin link. Salin URL secara manual.');
         }
     }
 
@@ -271,18 +224,18 @@ export default function KasirManagement() {
                     </button>
                 </div>
             </div>
-            {error !== null && (
+            {dialogError !== null && (
                 <div
                     className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-error/40 bg-error-container px-4 py-2.5 font-body-sm text-body-sm text-on-error-container"
                     role="alert"
                 >
-                    <span>{error}</span>
+                    <span>{dialogError}</span>
                     <button
                         className="self-start sm:self-center px-3 py-1 rounded-lg border border-error/40 hover:bg-error/10 font-label-md text-label-md transition-colors"
                         type="button"
-                        onClick={() => void loadCashiers()}
+                        onClick={() => setDialogError(null)}
                     >
-                        Muat Ulang
+                        Tutup
                     </button>
                 </div>
             )}
@@ -300,11 +253,11 @@ export default function KasirManagement() {
             <CashierTable
                 busyId={busyId}
                 cashiers={cashiers}
-                loading={loading}
+                loading={false}
                 onDelete={(cashier) => openDialog({ kind: 'delete', cashier })}
                 onEdit={(cashier) => openDialog({ kind: 'edit', cashier })}
                 onResetPin={(cashier) => openDialog({ kind: 'reset-pin', cashier })}
-                onToggleActive={(cashier) => void handleToggleActive(cashier)}
+                onToggleActive={(cashier) => handleToggleActive(cashier)}
             />
             {(dialog.kind === 'create' || dialog.kind === 'edit') && (
                 <CashierFormDialog
@@ -312,7 +265,7 @@ export default function KasirManagement() {
                     error={dialogError}
                     saving={saving}
                     onClose={closeDialog}
-                    onSubmit={(input) => void handleSave(input)}
+                    onSubmit={(input) => handleSave(input)}
                 />
             )}
             {dialog.kind === 'reset-pin' && (
@@ -334,7 +287,7 @@ export default function KasirManagement() {
                     icon="delete"
                     title="Hapus Akun Kasir"
                     onClose={closeDialog}
-                    onConfirm={() => void handleDelete()}
+                    onConfirm={() => handleDelete()}
                 >
                     <p>
                         Kasir yang sudah pernah mencatat transaksi akan dinonaktifkan, bukan dihapus, agar riwayat audit
@@ -354,19 +307,13 @@ export default function KasirManagement() {
                         setRotateOpen(false);
                         setDialogError(null);
                     }}
-                    onConfirm={() => void handleRotateToken()}
+                    onConfirm={() => handleRotateToken()}
                 >
                     <p>
-                        Token lama langsung tidak berlaku. Sesi Owner di perangkat ini akan keluar, lalu Anda diarahkan
-                        ke terminal kasir untuk memilih kasir dan memasukkan PIN.
+                        Token lama langsung tidak berlaku. Salin tautan baru ke perangkat kasir, lalu buka halaman
+                        terminal di perangkat itu untuk memilih kasir dan memasukkan PIN.
                     </p>
                 </ConfirmDialog>
-            )}
-            {toast !== null && (
-                <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl bg-primary-container text-on-primary shadow-lg font-body-sm text-body-sm">
-                    <span className="material-symbols-outlined text-[18px] text-primary-fixed">check_circle</span>
-                    <span>{toast}</span>
-                </div>
             )}
         </OwnerLayout>
     );

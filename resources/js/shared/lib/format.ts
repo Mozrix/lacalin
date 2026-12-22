@@ -8,12 +8,24 @@ export function toNumber(value: string | number | null | undefined): number {
     return Number.isFinite(parsed) ? parsed : 0;
 }
 
-export function formatRupiah(value: number): string {
-    return `Rp ${Math.round(value).toLocaleString('id-ID')}`;
+// formatRupiah renders a money value that may arrive as a JSON decimal string,
+// a number, or null. It never prints NaN: unparseable money renders as a dash.
+export function formatRupiah(value: string | number | null | undefined): string {
+    if (value === null || value === undefined || (typeof value === 'string' && value.trim() === '')) {
+        return '—';
+    }
+
+    const amount = typeof value === 'number' ? value : Number(value);
+
+    if (!Number.isFinite(amount)) {
+        return '—';
+    }
+
+    return `Rp ${Math.round(amount).toLocaleString('id-ID')}`;
 }
 
 export function formatDecimalRupiah(value: string | number | null | undefined): string {
-    return formatRupiah(toNumber(value));
+    return formatRupiah(value);
 }
 
 export function formatPercent(value: string | number | null | undefined): string {
@@ -49,6 +61,16 @@ export function formatDay(iso: string): string {
     }
 
     return date.toLocaleDateString('id-ID', { weekday: 'short' });
+}
+
+export function formatDate(iso: string): string {
+    const date = new Date(iso);
+
+    if (Number.isNaN(date.getTime())) {
+        return iso;
+    }
+
+    return date.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 const channelLabels: Record<string, string> = {

@@ -1,21 +1,11 @@
 // Terminal token storage and the public POS terminal client. These requests
-// never carry the owner's bearer token, so a terminal device keeps no owner
-// authority after the shop hands it to a cashier.
-import { apiMessage, unwrapData } from './api';
-import type { ApiResult, Session } from './api';
+// carry the shop's terminal token instead of the owner's session, so a terminal
+// device keeps no owner authority after the shop hands it to a cashier.
+import type { TerminalInfo } from './types';
 
 const terminalKey = 'larisa.terminal_token';
 
-export type TerminalCashier = {
-    id: string;
-    full_name: string;
-    cashier_code: string | null;
-};
-
-export type TerminalInfo = {
-    business_name: string;
-    cashiers: TerminalCashier[];
-};
+export type TerminalResult<T> = { ok: true; data: T } | { ok: false; status?: number; message: string };
 
 export function storeTerminalToken(token: string): void {
     if (typeof window === 'undefined') {
@@ -41,15 +31,13 @@ export function clearTerminalToken(): void {
     window.localStorage.removeItem(terminalKey);
 }
 
-export function terminalUrlFor(token: string): string {
-    const origin = typeof window === 'undefined' ? '' : window.location.origin;
-
-    return `${origin}/pos/terminal?terminal=${encodeURIComponent(token)}`;
-}
-
 // consumeTokenFromURL moves a token shared through ?terminal= into storage and
 // strips it from the address bar so history, Referer, and screenshots keep none.
 export function consumeTokenFromURL(): string | null {
+    if (typeof window === 'undefined') {
+        return null;
+    }
+
     const url = new URL(window.location.href);
     const token = url.searchParams.get('terminal');
 
@@ -64,34 +52,17 @@ export function consumeTokenFromURL(): string | null {
     return token;
 }
 
-export function fetchTerminalInfo(token: string): Promise<ApiResult<TerminalInfo>> {
-    return terminalRequest<TerminalInfo>('/api/v1/pos/terminal-info', 'GET', token);
+export function fetchTerminalInfo(token: string): Promise<TerminalResult<TerminalInfo>> {
+    return terminalRequest<TerminalInfo>('/api/v1/pos/terminal-info', token);
 }
 
-export function signInCashier(token: string, cashierId: string, pin: string): Promise<ApiResult<Session>> {
-    return terminalRequest<Session>('/api/v1/auth/cashier-pin', 'POST', token, {
-        terminal_token: token,
-        cashier_id: cashierId,
-        pin,
-    });
-}
-
-async function terminalRequest<T>(
-    path: string,
-    method: 'GET' | 'POST',
-    token: string,
-    body?: unknown,
-): Promise<ApiResult<T>> {
-    const headers: Record<string, string> = {
-        Accept: 'application/json',
-        'X-Terminal-Token': token,
+async function terminalRequest<T>(path: string, token: string): Promise<TerminalResult<T>> {
+    const init: RequestInit = {
+        method: 'GET',
+        headers: { Accept: 'application/json', 'X-Terminal-Token': token },
+        cache: 'no-store',
+        credentials: 'omit',
     };
-    const init: RequestInit = { method, headers, cache: 'no-store', credentials: 'omit' };
-
-    if (body !== undefined) {
-        headers['Content-Type'] = 'application/json';
-        init.body = JSON.stringify(body);
-    }
 
     let response: Response;
 
@@ -108,4 +79,27 @@ async function terminalRequest<T>(
     }
 
     return { ok: false, status: response.status, message: apiMessage(payload) };
+}
+
+// unwrapData reads the shared API envelope ({"status","message","data"}) and
+// falls back to the raw payload for endpoints that return a bare value.
+export function unwrapData<T>(payload: unknown): T {
+    if (payload !== null && typeof payload === 'object' && 'status' in payload && 'data' in payload) {
+        return (payload as { data: T }).data;
+    }
+
+    return payload as T;
+}
+
+// apiMessage reads a failed envelope's message without exposing internals.
+export function apiMessage(payload: unknown): string {
+    if (payload !== null && typeof payload === 'object' && 'message' in payload) {
+        const message = (payload as { message?: unknown }).message;
+
+        if (typeof message === 'string' && message !== '') {
+            return message;
+        }
+    }
+
+    return 'Terjadi kesalahan. Silakan coba lagi.';
 }

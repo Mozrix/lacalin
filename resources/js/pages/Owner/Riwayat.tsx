@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import type { ResolvedComponent } from '@inertiajs/react';
 
-import OwnerLayout from '../layouts/OwnerLayout';
-import { apiGet, currentSession, isAuthenticated } from '../lib/api';
-import type { Order } from '../lib/api';
-import { channelLabel, formatClock, formatDecimalRupiah, toNumber } from '../lib/format';
+import OwnerLayout from '@/app/layouts/OwnerLayout';
+import type { Order, OrderFilters, PageProps } from '@/shared/lib/types';
+import { channelLabel, formatClock, formatDecimalRupiah, toNumber } from '@/shared/lib/format';
 
 type OrderType = 'dine-in' | 'takeaway';
+
+type Filter = 'all' | OrderType;
 
 type Row = {
     id: string;
@@ -21,6 +22,17 @@ type Row = {
     tax: number;
     total: number;
     status: string;
+};
+
+type Props = {
+    orders: Order[];
+    filters: OrderFilters;
+};
+
+const channelFilters: Record<Filter, string> = {
+    all: '',
+    'dine-in': 'DINE_IN',
+    takeaway: 'TAKEAWAY',
 };
 
 function toRow(order: Order): Row {
@@ -42,6 +54,17 @@ function toRow(order: Order): Row {
     };
 }
 
+function activeFilter(channel: string): Filter {
+    if (channel === 'TAKEAWAY') {
+        return 'takeaway';
+    }
+    if (channel === 'DINE_IN') {
+        return 'dine-in';
+    }
+
+    return 'all';
+}
+
 const serviceToneClass: Record<Row['serviceTone'], string> = {
     dinein: 'bg-primary-fixed/60 text-on-primary-fixed-variant',
     takeaway: 'bg-surface-container-high text-on-surface-variant',
@@ -53,42 +76,52 @@ const statusLabel: Record<string, string> = {
     NEEDS_MAPPING: 'Perlu Mapping',
 };
 
-const Riwayat: ResolvedComponent = () => {
-    const [orders, setOrders] = useState<Row[]>([]);
-    const [filter, setFilter] = useState<'all' | OrderType>('all');
-    const [query, setQuery] = useState('');
-    const [error, setError] = useState<string | null>(null);
-    const [loading, setLoading] = useState(true);
+const Riwayat: ResolvedComponent = ({ orders, filters }: Props) => {
+    const rows = useMemo(() => orders.map(toRow), [orders]);
+    const filter = activeFilter(filters.channel);
+    const [query, setQuery] = useState(filters.q);
     const [toast, setToast] = useState<string | null>(null);
-    const [ojolConnected] = useState(() => currentSession()?.plan.ojol_sync === true);
+    const [voiding, setVoiding] = useState<string | null>(null);
+    const ojolConnected = usePage<PageProps>().props.auth?.plan.ojol_sync === true;
 
-    const load = useCallback(async () => {
-        const result = await apiGet<Order[]>('/api/v1/orders');
+    // The status filter lives in the URL, so the server sends only the rows the
+    // owner asked for and a reload keeps the same view.
+    function load(next: { channel: string; q: string }) {
+        router.get('/riwayat', next, { preserveState: true, preserveScroll: true });
+    }
 
-        setLoading(false);
+    const counts = useMemo(
+        () => ({
+            all: rows.length,
+            dinein: rows.filter((order) => order.type === 'dine-in').length,
+            takeaway: rows.filter((order) => order.type === 'takeaway').length,
+        }),
+        [rows],
+    );
 
-        if (!result.ok) {
-            setError(result.message);
+    const filterTabs: { value: Filter; label: string }[] = [
+        { value: 'all', label: `Semua Transaksi (${counts.all})` },
+        { value: 'dine-in', label: `Dine-in (${counts.dinein})` },
+        { value: 'takeaway', label: `Takeaway (${counts.takeaway})` },
+    ];
 
-            if (result.message.includes('Sesi berakhir')) {
-                router.visit('/login');
-            }
+    const visibleOrders = rows;
 
-            return;
-        }
+    function printReceipt(invoice: string) {
+        setToast(`Mengirim struk ${invoice} ke printer termal...`);
+    }
 
-        setOrders(result.data.map(toRow));
-    }, []);
-
-    useEffect(() => {
-        if (!isAuthenticated()) {
-            router.visit('/login');
-
-            return;
-        }
-
-        void load();
-    }, [load]);
+    function voidOrder(row: Row) {
+        setVoiding(row.id);
+        router.post(
+            `/riwayat/${row.id}/void`,
+            {},
+            {
+                preserveScroll: true,
+                onFinish: () => setVoiding(null),
+            },
+        );
+    }
 
     useEffect(() => {
         if (toast === null) {
@@ -99,36 +132,6 @@ const Riwayat: ResolvedComponent = () => {
 
         return () => window.clearTimeout(timer);
     }, [toast]);
-
-    const counts = useMemo(
-        () => ({
-            all: orders.length,
-            dinein: orders.filter((order) => order.type === 'dine-in').length,
-            takeaway: orders.filter((order) => order.type === 'takeaway').length,
-        }),
-        [orders],
-    );
-
-    const filters: { value: 'all' | OrderType; label: string }[] = [
-        { value: 'all', label: `Semua Transaksi (${counts.all})` },
-        { value: 'dine-in', label: `Dine-in (${counts.dinein})` },
-        { value: 'takeaway', label: `Takeaway (${counts.takeaway})` },
-    ];
-
-    const visibleOrders = useMemo(() => {
-        const term = query.toLowerCase().trim();
-
-        return orders.filter((order) => {
-            const matchesFilter = filter === 'all' || order.type === filter;
-            const matchesSearch = !term || `${order.invoice} ${order.serviceLabel}`.toLowerCase().includes(term);
-
-            return matchesFilter && matchesSearch;
-        });
-    }, [orders, filter, query]);
-
-    function printReceipt(invoice: string) {
-        setToast(`Mengirim struk ${invoice} ke printer termal...`);
-    }
 
     function exportCsv() {
         const header = ['Waktu', 'Invoice', 'Layanan', 'Subtotal', 'Pajak PB1', 'Total Bayar', 'Status'];
@@ -176,19 +179,11 @@ const Riwayat: ResolvedComponent = () => {
                     </button>
                 </div>
             </div>
-            {error && (
-                <div
-                    className="rounded-lg border border-error/40 bg-error-container px-4 py-2.5 font-body-sm text-body-sm text-on-error-container"
-                    role="alert"
-                >
-                    {error}
-                </div>
-            )}
             {/* Top Summary Strip: Filter Tabs, Date Picker & Search */}
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-surface-container-lowest p-4 rounded-xl border border-outline-variant shadow-sm">
                 {/* Filter Tabs */}
                 <div aria-label="Filter Jenis Layanan" className="flex flex-wrap items-center gap-1" role="tablist">
-                    {filters.map((tab) => {
+                    {filterTabs.map((tab) => {
                         const isActive = tab.value === filter;
 
                         return (
@@ -202,7 +197,7 @@ const Riwayat: ResolvedComponent = () => {
                                 key={tab.value}
                                 role="tab"
                                 type="button"
-                                onClick={() => setFilter(tab.value)}
+                                onClick={() => load({ channel: channelFilters[tab.value], q: query })}
                             >
                                 {tab.label}
                             </button>
@@ -217,10 +212,15 @@ const Riwayat: ResolvedComponent = () => {
                         </span>
                         <input
                             className="w-full sm:w-64 pl-9 pr-3 py-2 bg-surface-container-lowest border border-outline-variant rounded-lg font-body-md text-body-md text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
-                            placeholder="Cari no. invoice..."
+                            placeholder="Cari no. invoice... (Enter)"
                             type="text"
                             value={query}
                             onChange={(event) => setQuery(event.target.value)}
+                            onKeyDown={(event) => {
+                                if (event.key === 'Enter') {
+                                    load({ channel: channelFilters[filter], q: query });
+                                }
+                            }}
                         />
                     </div>
                 </div>
@@ -365,11 +365,22 @@ const Riwayat: ResolvedComponent = () => {
                                                 </span>
                                                 Cetak Struk
                                             </button>
+                                            {order.status === 'COMPLETED' && (
+                                                <button
+                                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-error-container text-on-error-container font-label-md text-label-md hover:bg-error/20 active:scale-95 transition-all disabled:opacity-60"
+                                                    type="button"
+                                                    disabled={voiding === order.id}
+                                                    onClick={() => voidOrder(order)}
+                                                >
+                                                    <span className="material-symbols-outlined text-[16px]">undo</span>
+                                                    Batalkan
+                                                </button>
+                                            )}
                                         </div>
                                     </td>
                                 </tr>
                             ))}
-                            {!loading && visibleOrders.length === 0 && (
+                            {visibleOrders.length === 0 && (
                                 <tr>
                                     <td
                                         className="py-8 px-4 text-center font-body-sm text-body-sm text-on-surface-variant"

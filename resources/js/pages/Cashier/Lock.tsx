@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, router } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 
-import { currentSession } from '../../lib/api';
-import PinKeypad from '../../components/cashiers/PinKeypad';
+import type { PageProps } from '@/shared/lib/types';
+import PinKeypad from '@/shared/components/PinKeypad';
 
 const PIN_LENGTH = 6;
 
@@ -11,8 +11,11 @@ const dotSlots = Array.from({ length: PIN_LENGTH }, (_, index) => index);
 export default function KasirLock() {
     const [pin, setPin] = useState('');
     const [shake, setShake] = useState(false);
-    const [businessName] = useState(() => currentSession()?.tenant.business_name ?? 'Toko Anda');
-    const [cashierName] = useState(() => currentSession()?.user.full_name ?? 'Kasir');
+    const [error, setError] = useState<string | null>(null);
+    const [checking, setChecking] = useState(false);
+    const account = usePage<PageProps>().props.auth ?? null;
+    const businessName = account?.tenant.business_name ?? 'Toko Anda';
+    const cashierName = account?.user.full_name ?? 'Kasir';
 
     const addDigit = useCallback((digit: string) => {
         setPin((current) => (current.length < PIN_LENGTH ? current + digit : current));
@@ -22,16 +25,38 @@ export default function KasirLock() {
         setPin((current) => current.slice(0, -1));
     }, []);
 
+    const refusePin = useCallback((message: string) => {
+        setShake(true);
+        setError(message);
+        setPin('');
+        window.setTimeout(() => setShake(false), 400);
+    }, []);
+
     const submitPin = useCallback(() => {
         if (pin.length < PIN_LENGTH) {
-            setShake(true);
-            window.setTimeout(() => setShake(false), 400);
+            refusePin('PIN harus 6 digit.');
 
             return;
         }
+        if (checking) {
+            return;
+        }
 
-        router.visit('/kasir');
-    }, [pin]);
+        setChecking(true);
+        setError(null);
+
+        router.post(
+            '/cashier/unlock',
+            { pin },
+            {
+                preserveScroll: true,
+                onFinish: () => setChecking(false),
+                onError: (errors: Record<string, string>) => {
+                    refusePin(errors.pin ?? 'PIN kasir salah.');
+                },
+            },
+        );
+    }, [checking, pin, refusePin]);
 
     useEffect(() => {
         function handleKeydown(event: KeyboardEvent) {
@@ -101,8 +126,13 @@ export default function KasirLock() {
                 </div>
                 {/* 3x4 Tactile Numeric Keypad Grid */}
                 <div className="w-full mb-6">
-                    <PinKeypad disabled={false} onBackspace={removeDigit} onDigit={addDigit} onSubmit={submitPin} />
+                    <PinKeypad disabled={checking} onBackspace={removeDigit} onDigit={addDigit} onSubmit={submitPin} />
                 </div>
+                {error !== null && (
+                    <p className="font-body-sm text-body-sm text-error text-center mb-4" role="alert">
+                        {error}
+                    </p>
+                )}
                 {/* Bottom Subtle Link */}
                 <Link
                     className="font-label-lg text-label-lg text-on-surface-variant hover:text-primary-container transition-colors duration-150 underline-offset-4 hover:underline"

@@ -2,14 +2,15 @@
 package settings
 
 import (
-	"go.laravel.com/db"
-	"go.laravel.com/model"
+	"go.laravel.com/inertia"
 	"go.laravel.com/numeric"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/handlers/authn"
+	"app/services"
 )
 
 type UpdateSettings struct {
@@ -46,17 +47,73 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = model.Update(r, tenant, db.Values{
-		"business_name":             form.BusinessName,
-		"pb1_tax_pct":               form.PB1TaxPct,
-		"pph_final_pct":             form.PPHFinalPct,
-		"gofood_commission_pct":     form.GoFoodCommissionPct,
-		"grabfood_commission_pct":   form.GrabFoodCommissionPct,
-		"shopeefood_commission_pct": form.ShopeeFoodCommissionPct,
-	})
-	if err != nil {
+	if err := actions.UpdateShopSettings(r, tenant, shopSettings(form)); err != nil {
 		return web.Fail(err)
 	}
 
 	return web.JSON(tenant)
+}
+
+func shopSettings(form UpdateSettings) actions.ShopSettings {
+	update := actions.ShopSettings{}
+	if value, ok := form.BusinessName.Get(); ok {
+		update.BusinessName = &value
+	}
+	if value, ok := form.PB1TaxPct.Get(); ok {
+		update.PB1TaxPct = &value
+	}
+	if value, ok := form.PPHFinalPct.Get(); ok {
+		update.PPHFinalPct = &value
+	}
+	if value, ok := form.GoFoodCommissionPct.Get(); ok {
+		update.GoFoodCommissionPct = &value
+	}
+	if value, ok := form.GrabFoodCommissionPct.Get(); ok {
+		update.GrabFoodCommissionPct = &value
+	}
+	if value, ok := form.ShopeeFoodCommissionPct.Get(); ok {
+		update.ShopeeFoodCommissionPct = &value
+	}
+
+	return update
+}
+
+// Page renders the shop profile, its taxes, and its subscription state.
+func Page(r *web.Request) *web.Response {
+	return inertia.Render("Owner/Pengaturan", inertia.Props{
+		"tenant": authn.CurrentTenant(r),
+	})
+}
+
+// PremiumPage renders the paired cashier phones the Premium plan unlocks.
+func PremiumPage(r *web.Request) *web.Response {
+	tenant := authn.CurrentTenant(r)
+
+	pairings, err := services.Pairings(r, tenant.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("Owner/PengaturanPremium", inertia.Props{
+		"tenant":   tenant,
+		"pairings": pairings,
+	})
+}
+
+// UpdatePage edits the shop profile from the settings form.
+func UpdatePage(r *web.Request) *web.Response {
+	tenant := authn.CurrentTenant(r)
+
+	form, err := r.Validate[UpdateSettings]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := actions.UpdateShopSettings(r, tenant, shopSettings(form)); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "success", "Pengaturan toko disimpan.")
+
+	return web.Back()
 }

@@ -31,6 +31,8 @@ type CheckoutInput struct {
 	ServiceIdentifier *string
 	ExternalOrderID   *string
 	PromoSubsidy      numeric.Decimal
+	PaymentMethod     models.PaymentMethod
+	CashReceived      *numeric.Decimal
 	Lines             []Line
 }
 
@@ -63,6 +65,7 @@ func Checkout(ctx context.Context, tenant *models.Tenant, input CheckoutInput) (
 	gross := grossAmount(byProduct, input.Lines)
 	tax := percentOf(gross, tenant.PB1TaxPct)
 	commission := percentOf(gross, tenant.CommissionFor(input.Channel))
+	subsidy := clampSubsidy(input.PromoSubsidy, gross)
 
 	var result CheckoutResult
 
@@ -78,8 +81,10 @@ func Checkout(ctx context.Context, tenant *models.Tenant, input CheckoutInput) (
 			GrossAmount:        gross,
 			TaxAmount:          tax,
 			PlatformCommission: commission,
-			PromoSubsidy:       input.PromoSubsidy,
-			NetPayout:          gross.Sub(commission).Sub(input.PromoSubsidy),
+			PromoSubsidy:       subsidy,
+			NetPayout:          gross.Sub(commission).Sub(subsidy),
+			PaymentMethod:      paymentMethodFor(input),
+			CashReceived:       input.CashReceived,
 		}
 		if err := model.Create(ctx, &order); err != nil {
 			return err
@@ -410,6 +415,22 @@ func findExternalOrder(ctx context.Context, tenantID uuid.UUID, input CheckoutIn
 	return CheckoutResult{Order: order, Items: items}, true, nil
 }
 
+// clampSubsidy keeps a client-supplied promo subsidy inside the range the order
+// can actually honour: never negative, never more than the gross it discounts.
+// The action is the last gate, so a caller that bypasses the handler's role
+// check still cannot push the payout below zero.
+func clampSubsidy(subsidy, gross numeric.Decimal) numeric.Decimal {
+	zero := numeric.FromInt(0)
+	if subsidy.Sign() < 0 {
+		return zero
+	}
+	if subsidy.Cmp(gross) > 0 {
+		return gross
+	}
+
+	return subsidy
+}
+
 func grossAmount(byProduct map[uuid.UUID]models.Product, lines []Line) numeric.Decimal {
 	total := numeric.FromInt(0)
 	for _, line := range lines {
@@ -458,4 +479,17 @@ func orderNumber(channel models.Channel, now time.Time) string {
 	}
 
 	return fmt.Sprintf("%s-%s-%04d", prefix[channel], now.Format("20060102-150405"), rand.IntN(10000))
+}
+
+// paymentMethodFor defaults the settlement method by channel when the caller
+// didn't pick one: a terminal sale is cash, an online order settles off-drawer.
+func paymentMethodFor(input CheckoutInput) models.PaymentMethod {
+	if input.PaymentMethod != "" {
+		return input.PaymentMethod
+	}
+	if input.Channel.IsOnline() {
+		return models.PaymentOther
+	}
+
+	return models.PaymentCash
 }

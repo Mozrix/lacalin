@@ -14,6 +14,7 @@ const (
 	MovementOrderVoid MovementType = "ORDER_VOID"
 	MovementRestock   MovementType = "RESTOCK"
 	MovementOpname    MovementType = "OPNAME"
+	MovementDamage    MovementType = "DAMAGE"
 )
 
 type StockMovement struct {

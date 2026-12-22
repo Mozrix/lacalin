@@ -114,6 +114,19 @@ func (p Plan) ForRole(role Role) Plan {
 	return p
 }
 
+// HomePath is the page the plan's holder lands on: the POS for a cashier, the
+// dashboard for an owner who may read the books, and cashier access otherwise.
+func (p Plan) HomePath() string {
+	if p.Role == RoleCashier {
+		return "/cashier"
+	}
+	if p.ViewFinance {
+		return "/dashboard"
+	}
+
+	return "/pengaturan/kasir"
+}
+
 // trialEndsAt is the earlier of the stored trial end and 14 days after the
 // account was created, so an account is never trialed past its 14th day.
 func (t Tenant) trialEndsAt() time.Time {

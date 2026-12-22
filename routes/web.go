@@ -3,54 +3,148 @@ package routes
 import (
 	"net/http"
 
+	"go.laravel.com/auth"
 	"go.laravel.com/config"
 	"go.laravel.com/head"
+	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
+
+	"app/handlers/admin"
+	"app/handlers/authn"
+	"app/handlers/cashiers"
+	"app/handlers/cashiertokens"
+	"app/handlers/cashiertransactions"
+	"app/handlers/cashierwarehouse"
+	"app/handlers/dashboard"
+	"app/handlers/devicepairings"
+	"app/handlers/opnames"
+	"app/handlers/orders"
+	"app/handlers/ordervoids"
+	"app/handlers/pos"
+	"app/handlers/productrecipes"
+	"app/handlers/products"
+	"app/handlers/rawmaterials"
+	"app/handlers/reports"
+	"app/handlers/restockrequests"
+	"app/handlers/restocks"
+	"app/handlers/settings"
+	"app/models"
 )
 
+// Web registers the Inertia pages and the forms they submit. Each action route
+// calls the same service or action the JSON API uses, then redirects with a
+// flash message so useForm and router work without an /api/v1 prefix.
 func Web(route *routing.Router, cfg *config.Config) {
-	route.Inertia("/", "Home").
+	route.Inertia("/", "Public/Home").
 		WithHead(head.Head{Title: "Larisa — Usaha Makin Laris, Laba Makin Tumbuh (Laba Riil Usaha)", TitleTemplate: "%s"})
 
-	route.Inertia("/dashboard", "Dashboard").
-		WithHead(head.Head{Title: "Larisa — Laba Riil Usaha | Dashboard", TitleTemplate: "%s"})
-
-	route.Inertia("/produk", "Produk").
-		WithHead(head.Head{Title: "Larisa — Manajemen Produk", TitleTemplate: "%s"})
-
-	route.Inertia("/riwayat", "Riwayat").
-		WithHead(head.Head{Title: "Larisa — Riwayat Pesanan", TitleTemplate: "%s"})
-
-	route.Inertia("/gudang", "Gudang").
-		WithHead(head.Head{Title: "Larisa — Gudang Bahan Baku", TitleTemplate: "%s"})
-
-	route.Inertia("/pengaturan", "Pengaturan").
-		WithHead(head.Head{Title: "Larisa — Pengaturan Toko & Langganan", TitleTemplate: "%s"})
-
-	route.Inertia("/pengaturan/premium", "Pengaturan").
-		WithHead(head.Head{Title: "Larisa — Pengaturan Toko & Pairing HP Kasir", TitleTemplate: "%s"})
-
-	route.Inertia("/pengaturan/kasir", "Pengaturan/Kasir").
-		WithHead(head.Head{Title: "Larisa — Manajemen Kasir & Akses POS", TitleTemplate: "%s"})
-
-	route.Inertia("/login", "Auth/Login").
-		WithHead(head.Head{Title: "Masuk — Larisa (Laba Riil Usaha)", TitleTemplate: "%s"})
-
-	route.Inertia("/register", "Auth/Register").
-		WithHead(head.Head{Title: "Daftar Uji Coba Gratis 14 Hari — Larisa (Laba Riil Usaha)", TitleTemplate: "%s"})
-
-	route.Inertia("/kasir", "Kasir").
-		WithHead(head.Head{Title: "Larisa — Kasir POS", TitleTemplate: "%s"})
-
-	route.Inertia("/pos/terminal", "Pos/Terminal").
+	route.Inertia("/pos/terminal", "Public/Terminal").
 		WithHead(head.Head{Title: "Larisa — Terminal Kasir", TitleTemplate: "%s"})
 
-	route.Inertia("/kasir/lock", "Kasir/Lock").
-		WithHead(head.Head{Title: "Larisa — Kunci Shift Kasir", TitleTemplate: "%s"})
+	guest := route.Middleware(auth.RedirectIfAuthenticated{})
 
-	route.Inertia("/admin", "Admin").
-		WithHead(head.Head{Title: "Larisa — Super Admin", TitleTemplate: "%s"})
+	guest.Get("/login", authn.ShowLogin).
+		Name("login").
+		WithHead(head.Head{Title: "Masuk — Larisa (Laba Riil Usaha)", TitleTemplate: "%s"})
+	guest.Post("/login", authn.StoreLogin).Middleware(middleware.ThrottlePerMinute(10))
+	guest.Get("/register", authn.ShowRegister).
+		WithHead(head.Head{Title: "Daftar Uji Coba Gratis 14 Hari — Larisa (Laba Riil Usaha)", TitleTemplate: "%s"})
+	guest.Post("/register", authn.StoreRegister).Middleware(middleware.ThrottlePerMinute(5))
+
+	// A terminal proves the shop with its terminal token and the cashier with a
+	// six-digit PIN, then keeps the shift in the session.
+	route.Post("/pos/terminal/shift", authn.StoreShift).
+		Middleware(middleware.ThrottlePerMinute(10).WithBucket("cashier-pin"))
+
+	// Everything below needs a signed-in user; WebTenant resolves that user's
+	// tenant so the page handlers and the RBAC gates read the same tenant.
+	secured := route.Middleware(auth.Authenticate{}, authn.WebTenant{})
+
+	secured.Post("/logout", authn.DestroySession)
+
+	owner := authn.Role{Name: models.RoleOwner}
+	pro := authn.RequireTier{Min: models.TierPro}
+	premium := authn.RequireTier{Min: models.TierPremium}
+
+	secured.Get("/dashboard", dashboard.Page).
+		Name("dashboard").
+		WithHead(head.Head{Title: "Larisa — Laba Riil Usaha | Dashboard", TitleTemplate: "%s"})
+	secured.Get("/lapkeu", reports.Page).
+		Middleware(owner, pro).
+		WithHead(head.Head{Title: "Larisa — Lapkeu & Laba Bersih", TitleTemplate: "%s"})
+
+	secured.Get("/produk", products.Page).
+		Middleware(owner, pro).
+		WithHead(head.Head{Title: "Larisa — Manajemen Produk", TitleTemplate: "%s"})
+	secured.Post("/produk", products.StorePage).Middleware(owner, pro)
+	secured.Put("/produk/{id}", products.UpdatePage).Middleware(owner, pro)
+	secured.Delete("/produk/{id}", products.DestroyPage).Middleware(owner, pro)
+	secured.Put("/produk/{id}/resep", productrecipes.UpdatePage).Middleware(owner, pro)
+
+	secured.Get("/gudang", rawmaterials.Page).
+		Middleware(owner, pro).
+		WithHead(head.Head{Title: "Larisa — Gudang Bahan Baku", TitleTemplate: "%s"})
+	secured.Post("/gudang", rawmaterials.StorePage).Middleware(owner, pro)
+	secured.Put("/gudang/{id}", rawmaterials.UpdatePage).Middleware(owner, pro)
+	secured.Post("/gudang/{id}/restock", restocks.StorePage).Middleware(owner, pro)
+	secured.Post("/gudang/{id}/opname", opnames.StorePage).Middleware(owner, pro)
+
+	secured.Get("/riwayat", orders.Page).
+		Middleware(owner, pro).
+		WithHead(head.Head{Title: "Larisa — Riwayat Pesanan", TitleTemplate: "%s"})
+	secured.Post("/riwayat/{order}/void", ordervoids.StorePage).Middleware(owner, pro)
+
+	secured.Get("/pengaturan", settings.Page).
+		Middleware(owner, pro).
+		WithHead(head.Head{Title: "Larisa — Pengaturan Toko & Langganan", TitleTemplate: "%s"})
+	secured.Put("/pengaturan", settings.UpdatePage).Middleware(owner, pro)
+	secured.Get("/pengaturan/premium", settings.PremiumPage).
+		Middleware(owner, premium).
+		WithHead(head.Head{Title: "Larisa — Pairing HP Kasir & Auto Ojol", TitleTemplate: "%s"})
+	secured.Post("/pengaturan/perangkat", devicepairings.StorePage).Middleware(owner, premium)
+	secured.Delete("/pengaturan/perangkat/{id}", devicepairings.DestroyPage).Middleware(owner, premium)
+
+	secured.Get("/pengaturan/kasir", cashiers.Page).
+		Middleware(owner).
+		WithHead(head.Head{Title: "Larisa — Manajemen Kasir & Akses POS", TitleTemplate: "%s"})
+	secured.Post("/pengaturan/kasir", cashiers.StorePage).Middleware(owner)
+	secured.Put("/pengaturan/kasir/{id}", cashiers.UpdatePage).Middleware(owner)
+	secured.Delete("/pengaturan/kasir/{id}", cashiers.DestroyPage).Middleware(owner)
+	secured.Post("/pengaturan/kasir/terminal-token", cashiertokens.StorePage).Middleware(owner)
+
+	secured.Get("/cashier", pos.Page).
+		Middleware(pos.ShiftLocked{}).
+		WithHead(head.Head{Title: "Larisa — Kasir POS", TitleTemplate: "%s"})
+	secured.Post("/cashier/orders", orders.StorePage).Middleware(pos.ShiftLocked{})
+	secured.Get("/cashier/lock", pos.Lock).
+		WithHead(head.Head{Title: "Larisa — Kunci Shift Kasir", TitleTemplate: "%s"})
+	secured.Post("/cashier/unlock", pos.Unlock)
+
+	// The cashier screens read the outlet and the cashier from the session, never
+	// from the request, so one cashier never sees another's shift or another
+	// shop's stock.
+	cashier := secured.Middleware(authn.Role{Name: models.RoleCashier})
+	cashier.Get("/cashier/warehouse", cashierwarehouse.Page).
+		Middleware(pos.ShiftLocked{}).
+		WithHead(head.Head{Title: "Larisa — Gudang & Stok Kasir", TitleTemplate: "%s"})
+	cashier.Post("/cashier/warehouse/adjust", cashierwarehouse.Adjust).Middleware(pos.ShiftLocked{})
+	cashier.Post("/cashier/restock-requests", restockrequests.Store).Middleware(pos.ShiftLocked{})
+	cashier.Get("/cashier/transactions", cashiertransactions.Page).
+		Middleware(pos.ShiftLocked{}).
+		WithHead(head.Head{Title: "Larisa — Riwayat Transaksi Kasir", TitleTemplate: "%s"})
+
+	// The platform console belongs to the super admin alone; owners and cashiers
+	// are refused by the role gate before any console handler runs.
+	console := secured.Middleware(authn.Role{Name: models.RoleSuperAdmin})
+	console.Get("/admin", func(*web.Request) *web.Response {
+		return web.Redirect("/admin/dashboard")
+	})
+	console.Get("/admin/dashboard", admin.Dashboard).
+		WithHead(head.Head{Title: "Larisa — Ringkasan SaaS", TitleTemplate: "%s"})
+	console.Get("/admin/tenants", admin.Tenants).
+		WithHead(head.Head{Title: "Larisa — Data UMKM & Paket", TitleTemplate: "%s"})
+	console.Patch("/admin/tenants/{id}/subscription", admin.UpdateSubscription)
 
 	route.Fallback(func(*web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)

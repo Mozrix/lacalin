@@ -23,6 +23,8 @@ import (
 const (
 	sessionTTL        = 12 * time.Hour
 	cashierSessionTTL = 10 * time.Hour
+
+	suspendedMessage = "Akun toko ini sedang ditangguhkan."
 )
 
 type tenantKey struct{}
@@ -58,6 +60,9 @@ func (Authenticate) Handle(r *web.Request, next web.Next) *web.Response {
 	ctx, err := withTenant(r.Context(), user.TenantID)
 	if err != nil {
 		return web.Fail(err)
+	}
+	if suspended(CurrentTenant(ctx), &user) {
+		return api.Forbidden(suspendedMessage)
 	}
 
 	return next(r.WithContext(larauth.WithUser(ctx, &user)))
@@ -96,10 +101,20 @@ type Role struct {
 func (m Role) Handle(r *web.Request, next web.Next) *web.Response {
 	user := models.CurrentUser(r)
 	if user == nil || !user.Allows(m.Name) {
-		return api.Forbidden("Hanya Pemilik Usaha yang dapat mengakses fitur ini.")
+		return web.Abortf(http.StatusForbidden, "%s", roleForbidden(m.Name))
 	}
 
 	return next(r)
+}
+
+// roleForbidden explains which role a gated route accepts, so an owner hitting a
+// cashier-only screen (or the reverse) reads a message that fits the route.
+func roleForbidden(role models.Role) string {
+	if role == models.RoleCashier {
+		return "Fitur ini hanya dapat diakses oleh akun kasir."
+	}
+
+	return "Hanya Pemilik Usaha yang dapat mengakses fitur ini."
 }
 
 type planRequired struct {
@@ -117,15 +132,38 @@ func (p planRequired) Error() string {
 	}
 }
 
-func (planRequired) StatusCode() int {
-	return http.StatusForbidden
-}
-
 // CurrentTenant returns the authenticated request's tenant, or nil for a guest.
 func CurrentTenant(ctx context.Context) *models.Tenant {
 	tenant, _ := ctx.Value(tenantKey{}).(*models.Tenant)
 
 	return tenant
+}
+
+// WebTenant resolves the session's user into the tenant every page handler and
+// gate reads, so web routes share the API's tenant accessors.
+type WebTenant struct{}
+
+func (WebTenant) Handle(r *web.Request, next web.Next) *web.Response {
+	user := models.CurrentUser(r)
+	if user == nil {
+		return web.Fail(larauth.ErrUnauthenticated)
+	}
+
+	ctx, err := withTenant(r.Context(), user.TenantID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if suspended(CurrentTenant(ctx), user) {
+		return web.Abortf(http.StatusForbidden, "%s", suspendedMessage)
+	}
+
+	return next(r.WithContext(ctx))
+}
+
+// suspended reports whether the tenant is blocked from trading; the super admin
+// stays in so the console can restore the account.
+func suspended(tenant *models.Tenant, user *models.User) bool {
+	return tenant != nil && !tenant.IsActive && !user.IsSuperAdmin()
 }
 
 func withTenant(ctx context.Context, id uuid.UUID) (context.Context, error) {

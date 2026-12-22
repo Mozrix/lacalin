@@ -1,63 +1,28 @@
-import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
-import { Link, router } from '@inertiajs/react';
-
-import { formValue, postJson, storeSession } from '../../lib/api';
-import type { Session } from '../../lib/api';
-
-type SubmitStatus = 'idle' | 'processing' | 'success';
+import { useState } from 'react';
+import { Link, useForm } from '@inertiajs/react';
 
 export default function Register() {
     const [showPassword, setShowPassword] = useState(false);
     const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-    const [status, setStatus] = useState<SubmitStatus>('idle');
-    const [error, setError] = useState<string | null>(null);
+    const form = useForm({
+        business_name: '',
+        full_name: '',
+        email: '',
+        password: '',
+        password_confirmation: '',
+    });
 
-    useEffect(() => {
-        if (status !== 'success') {
-            return;
-        }
+    const error =
+        form.errors.business_name ?? form.errors.full_name ?? form.errors.email ?? form.errors.password ?? null;
 
-        const timer = window.setTimeout(() => router.visit('/dashboard'), 800);
-
-        return () => window.clearTimeout(timer);
-    }, [status]);
-
-    async function handleRegister(event: FormEvent<HTMLFormElement>) {
+    function handleRegister(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        setError(null);
 
-        const form = new FormData(event.currentTarget);
-        const password = formValue(form, 'password');
-        const confirmPassword = formValue(form, 'confirm_password');
-
-        if (password !== confirmPassword) {
-            setError('Kata sandi dan konfirmasi kata sandi tidak cocok.');
-
+        if (form.processing) {
             return;
         }
 
-        const payload = {
-            business_name: formValue(form, 'business_name'),
-            full_name: formValue(form, 'owner_name'),
-            email: formValue(form, 'email'),
-            password,
-            password_confirmation: confirmPassword,
-        };
-
-        setStatus('processing');
-
-        const result = await postJson<Session>('/api/v1/auth/register', payload);
-
-        if (!result.ok) {
-            setStatus('idle');
-            setError(result.message);
-
-            return;
-        }
-
-        storeSession(result.data);
-        setStatus('success');
+        form.post('/register');
     }
 
     return (
@@ -176,6 +141,8 @@ export default function Register() {
                                         placeholder="Contoh: Kopi Senja Bandar Lampung"
                                         required
                                         type="text"
+                                        value={form.data.business_name}
+                                        onChange={(event) => form.setData('business_name', event.target.value)}
                                     />
                                 </div>
                                 {/* Input 2 & 3: Half Width */}
@@ -190,10 +157,12 @@ export default function Register() {
                                         <input
                                             className="w-full h-10 px-3.5 rounded-lg bg-surface-container-lowest border border-outline-variant font-body-md text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary-container focus:ring-2 focus:ring-primary-container/15 transition-colors"
                                             id="owner-name"
-                                            name="owner_name"
+                                            name="full_name"
                                             placeholder="Nama Anda"
                                             required
                                             type="text"
+                                            value={form.data.full_name}
+                                            onChange={(event) => form.setData('full_name', event.target.value)}
                                         />
                                     </div>
                                     <div className="space-y-1.5">
@@ -228,6 +197,8 @@ export default function Register() {
                                         placeholder="pemilik@usahakamu.id"
                                         required
                                         type="email"
+                                        value={form.data.email}
+                                        onChange={(event) => form.setData('email', event.target.value)}
                                     />
                                 </div>
                                 {/* Input 5 & 6: Half Width */}
@@ -248,6 +219,8 @@ export default function Register() {
                                                 placeholder="Minimal 8 karakter"
                                                 required
                                                 type={showPassword ? 'text' : 'password'}
+                                                value={form.data.password}
+                                                onChange={(event) => form.setData('password', event.target.value)}
                                             />
                                             <button
                                                 aria-label="Tampilkan kata sandi"
@@ -273,10 +246,14 @@ export default function Register() {
                                                 className="w-full h-10 pl-3.5 pr-10 rounded-lg bg-surface-container-lowest border border-outline-variant font-body-md text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary-container focus:ring-2 focus:ring-primary-container/15 transition-colors"
                                                 id="confirm-password"
                                                 minLength={8}
-                                                name="confirm_password"
+                                                name="password_confirmation"
                                                 placeholder="Ulangi kata sandi"
                                                 required
                                                 type={showConfirmPassword ? 'text' : 'password'}
+                                                value={form.data.password_confirmation}
+                                                onChange={(event) =>
+                                                    form.setData('password_confirmation', event.target.value)
+                                                }
                                             />
                                             <button
                                                 aria-label="Tampilkan konfirmasi kata sandi"
@@ -315,15 +292,9 @@ export default function Register() {
                                 <button
                                     className="w-full py-3 px-4 rounded-lg bg-primary-container hover:bg-primary text-on-primary font-label-lg text-label-lg font-semibold transition-all duration-150 active:scale-[0.99] flex items-center justify-center gap-2 shadow-sm disabled:opacity-70"
                                     type="submit"
-                                    disabled={status === 'processing'}
+                                    disabled={form.processing}
                                 >
-                                    {status === 'idle' && (
-                                        <>
-                                            <span>Daftar &amp; Mulai Uji Coba Gratis 14 Hari</span>
-                                            <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
-                                        </>
-                                    )}
-                                    {status === 'processing' && (
+                                    {form.processing && (
                                         <>
                                             <span className="material-symbols-outlined text-[18px] animate-spin">
                                                 progress_activity
@@ -331,10 +302,10 @@ export default function Register() {
                                             <span>Menyiapkan Ruang Kerja Anda...</span>
                                         </>
                                     )}
-                                    {status === 'success' && (
+                                    {!form.processing && (
                                         <>
-                                            <span className="material-symbols-outlined text-[18px]">check_circle</span>
-                                            <span>Akun Berhasil Dibuat! Mengalihkan...</span>
+                                            <span>Daftar &amp; Mulai Uji Coba Gratis 14 Hari</span>
+                                            <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
                                         </>
                                     )}
                                 </button>

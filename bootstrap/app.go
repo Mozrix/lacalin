@@ -2,18 +2,22 @@ package bootstrap
 
 import (
 	laravel "go.laravel.com"
+	"go.laravel.com/auth"
 	"go.laravel.com/config"
 	"go.laravel.com/db"
 	"go.laravel.com/db/postgres"
 	"go.laravel.com/inertia"
+	"go.laravel.com/model"
 	"go.laravel.com/web"
 
 	"app/commands"
 	"app/database/migrations"
 	"app/database/schema"
 	"app/database/seeders"
+	"app/handlers/authn"
 	"app/jobs"
 	"app/listeners"
+	"app/models"
 	"app/resources"
 	"app/routes"
 	"app/services"
@@ -27,7 +31,9 @@ func Options() laravel.Options {
 			Channels: routes.Channels,
 			Health:   "/up",
 		},
+		Users: []laravel.UserProvider{laravel.Users[models.User](models.Users{})},
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+			m.Web.Append(auth.Session[models.User]{})
 			m.Web.Append(inertia.Middleware{
 				Share:     share,
 				ErrorPage: "Error",
@@ -50,8 +56,42 @@ func Options() laravel.Options {
 }
 
 func share(r *web.Request) (inertia.Props, error) {
-	return inertia.Props{
+	props := inertia.Props{
 		"name":   config.From(r).App.Name,
 		"status": r.Session().Get("status"),
-	}, nil
+	}
+
+	user := models.CurrentUser(r)
+	if user == nil {
+		return props, nil
+	}
+
+	tenant := authTenant(r, user)
+	if tenant == nil {
+		return props, nil
+	}
+
+	account := services.AccountFor(r, user, tenant)
+	props["auth.user"] = account.User
+	props["auth.tenant"] = account.Tenant
+	props["auth.plan"] = account.Plan
+
+	return props, nil
+}
+
+// authTenant prefers the tenant a route middleware already resolved and falls
+// back to the signed-in user's tenant, so shared props work on public pages too.
+func authTenant(r *web.Request, user *models.User) *models.Tenant {
+	if tenant := authn.CurrentTenant(r); tenant != nil {
+		return tenant
+	}
+
+	tenant, err := model.Find[models.Tenant](r, user.TenantID)
+	if err != nil {
+		r.Report(err)
+
+		return nil
+	}
+
+	return &tenant
 }

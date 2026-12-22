@@ -1,4 +1,4 @@
-import type { Plan, Session } from './api';
+import type { Account, Plan } from '@/shared/lib/types';
 
 export type Role = 'SUPER_ADMIN' | 'OWNER' | 'CASHIER';
 
@@ -60,6 +60,7 @@ export const ownerNav: NavItem[] = [
         key: 'lapkeu',
         icon: 'account_balance_wallet',
         label: 'Lapkeu',
+        href: '/lapkeu',
         capability: 'view_finance',
         roles: ['OWNER', 'SUPER_ADMIN'],
     },
@@ -80,8 +81,23 @@ export const ownerNav: NavItem[] = [
     },
 ];
 
-export function currentRole(session: Session | null): Role {
-    const role = session?.user.role;
+// adminNav is the super admin console's own menu; it never mixes with the
+// operational owner and cashier entries above.
+export type AdminNavItem = {
+    key: string;
+    icon: string;
+    label: string;
+    href: string;
+};
+
+export const adminNav: AdminNavItem[] = [
+    { key: 'dashboard', icon: 'dashboard', label: 'Ringkasan SaaS', href: '/admin/dashboard' },
+    { key: 'tenants', icon: 'storefront', label: 'Data UMKM & Paket', href: '/admin/tenants' },
+];
+
+// currentRole narrows the signed-in account to the role the owner shell knows.
+export function currentRole(account: Account | null): Role {
+    const role = account?.user.role;
 
     return role === 'SUPER_ADMIN' || role === 'CASHIER' ? role : 'OWNER';
 }
@@ -99,10 +115,10 @@ export function canReach(item: NavItem, plan: Plan | null, role: Role): boolean 
 
 export function homeForRole(role: Role, plan: Plan | null): string {
     if (role === 'CASHIER') {
-        return '/kasir';
+        return '/cashier';
     }
     if (role === 'SUPER_ADMIN') {
-        return '/dashboard';
+        return '/admin/dashboard';
     }
     if (plan?.manage_products === true || plan?.view_finance === true) {
         return '/dashboard';

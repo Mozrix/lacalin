@@ -1,9 +1,6 @@
 package authn
 
 import (
-	"context"
-
-	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/model"
@@ -11,7 +8,9 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/models"
+	"app/services"
 	"app/support/api"
 )
 
@@ -52,7 +51,7 @@ type sessionResponse struct {
 
 type meResponse struct {
 	User   *models.User   `json:"user"`
-	Tenant *models.Tenant `json:"tenant"`
+	Tenant any            `json:"tenant"`
 	Plan   models.Plan    `json:"plan"`
 }
 
@@ -68,26 +67,11 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	var tenant models.Tenant
-	var user models.User
-
-	err = db.Transaction(r, func(ctx context.Context) error {
-		tenant = models.Tenant{BusinessName: form.BusinessName}
-		if err := model.Create(ctx, &tenant); err != nil {
-			return err
-		}
-
-		email := form.Email
-		user = models.User{
-			TenantID:     tenant.ID,
-			FullName:     form.FullName,
-			Email:        &email,
-			PasswordHash: &hashed,
-			Role:         models.RoleOwner,
-			IsActive:     true,
-		}
-
-		return model.Create(ctx, &user)
+	tenant, user, err := actions.RegisterTenant(r, actions.NewTenant{
+		BusinessName: form.BusinessName,
+		FullName:     form.FullName,
+		Email:        form.Email,
+		PasswordHash: hashed,
 	})
 	if db.IsUniqueViolation(err) {
 		return web.Invalid("email", "Email sudah terdaftar.")
@@ -115,13 +99,16 @@ func Login(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	if !user.IsActive || !hash.From(r).CheckLogin(form.Password, user.AuthPassword()) {
+	if !hash.From(r).CheckLogin(form.Password, user.AuthPassword()) || !user.IsActive {
 		return invalidCredentials()
 	}
 
 	tenant, err := model.Find[models.Tenant](r, user.TenantID)
 	if err != nil {
 		return web.Fail(err)
+	}
+	if suspended(&tenant, &user) {
+		return api.Forbidden(suspendedMessage)
 	}
 
 	return api.OK(sessionFor(r, &user, &tenant))
@@ -132,12 +119,21 @@ func Logout(*web.Request) *web.Response {
 	return web.NoContent()
 }
 
-// Me returns the authenticated account with its resolved plan.
+// Me returns the authenticated account with its resolved plan. A cashier gets
+// the shop identity only, without the tax and commission configuration.
 func Me(r *web.Request) *web.Response {
+	user := models.CurrentUser(r)
+	tenant := CurrentTenant(r)
+
+	var view any = tenant
+	if user != nil && user.Role == models.RoleCashier && tenant != nil {
+		view = tenant.Profile()
+	}
+
 	return api.OK(meResponse{
-		User:   models.CurrentUser(r),
-		Tenant: CurrentTenant(r),
-		Plan:   resolvePlan(r, models.CurrentUser(r), CurrentTenant(r)),
+		User:   user,
+		Tenant: view,
+		Plan:   resolvePlan(r, user, tenant),
 	})
 }
 
@@ -159,13 +155,27 @@ func sessionFor(r *web.Request, user *models.User, tenant *models.Tenant) sessio
 // view drives RBAC: a cashier stays on the POS-only plan, an owner follows the
 // tier, and a super admin unlocks everything.
 func resolvePlan(r *web.Request, user *models.User, tenant *models.Tenant) models.Plan {
-	plan := tenant.ResolvePlan(date.Now(r))
+	return services.PlanFor(r, user, tenant)
+}
 
-	if user == nil {
-		return plan
+// passwordLoginGuard rejects roles that must not sign in with an email and
+// password: a cashier enters only through the terminal PIN, never a password.
+func passwordLoginGuard(user *models.User) *web.Response {
+	if user.Role == models.RoleCashier {
+		return web.Invalid("email", "Akun kasir masuk lewat terminal dengan PIN shift.")
 	}
 
-	return plan.ForRole(user.Role)
+	return nil
+}
+
+// homePath is the page a role owns after signing in: the platform console for a
+// super admin, the shop dashboard for an owner.
+func homePath(user *models.User) string {
+	if user.IsSuperAdmin() {
+		return "/admin/dashboard"
+	}
+
+	return "/dashboard"
 }
 
 func invalidCredentials() *web.Response {

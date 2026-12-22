@@ -48,15 +48,15 @@ func database(ctx context.Context) error {
 
 	tenantID := owner.TenantID
 
-	susu, err := material(ctx, tenantID, "Susu UHT Full Cream", models.UnitML, "5000", "1000")
+	susu, err := material(ctx, tenantID, "Susu UHT Full Cream", "BHN-001", "Kopi & Susu", models.UnitML, "5000", "1000")
 	if err != nil {
 		return err
 	}
-	aren, err := material(ctx, tenantID, "Gula Aren Cair", models.UnitML, "3000", "500")
+	aren, err := material(ctx, tenantID, "Gula Aren Cair", "BHN-003", "Sirup & Bubuk", models.UnitML, "3000", "500")
 	if err != nil {
 		return err
 	}
-	kopi, err := material(ctx, tenantID, "Espresso Base", models.UnitML, "4000", "800")
+	kopi, err := material(ctx, tenantID, "Espresso Base", "BHN-002", "Kopi & Susu", models.UnitML, "4000", "800")
 	if err != nil {
 		return err
 	}
@@ -99,10 +99,12 @@ type recipeLine struct {
 	quantity string
 }
 
-func material(ctx context.Context, tenantID uuid.UUID, name string, unit models.BaseUnit, stock, alert string) (uuid.UUID, error) {
+func material(ctx context.Context, tenantID uuid.UUID, name, sku, category string, unit models.BaseUnit, stock, alert string) (uuid.UUID, error) {
 	record := models.RawMaterial{
 		TenantID:      tenantID,
 		Name:          name,
+		SKU:           &sku,
+		Category:      category,
 		BaseUnit:      unit,
 		CurrentStock:  numeric.MustParse(stock),
 		MinStockAlert: numeric.MustParse(alert),

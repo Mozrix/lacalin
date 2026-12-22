@@ -9,18 +9,22 @@ Consult `<docs>/inertia.md` (via `.agents/skills/writing-laravel-go-apps/scripts
 
 ## Layout
 
-- `resources/js/app.tsx` — Inertia client entry point.
-- `resources/js/pages/` — Page components matching `inertia.Render("Posts/Index", ...)` → `resources/js/pages/Posts/Index.tsx`.
+- `resources/js/app.tsx` — Inertia client entry point (`pages: './pages'`).
+- `resources/js/pages/<Role>/<Page>.tsx` — Page components matching `inertia.Render("Cashier/Pos", ...)` → `resources/js/pages/Cashier/Pos.tsx`. Pages are grouped by role: `Public/`, `Auth/`, `Owner/`, `Cashier/`, `Admin/`.
 - `resources/js/pages/Error.tsx` — Custom Inertia error page.
 - `resources/views/app.html` — Root HTML template.
 - `resources/css/app.css` — Tailwind CSS v4 entry point.
 - `bootstrap/app.go` — `inertia.Middleware` configuration, shared props (`share`), and error page.
 
-Put reusable components in `resources/js/components/`, layouts in `resources/js/layouts/`, and shared types in `resources/js/types/`. Keep types used by only one page in the page file.
+Keep a page's own components in `resources/js/components/<domain>/`, reusable pieces in `resources/js/shared/components/` with helpers in `resources/js/shared/lib/`, and the app shell, navigation, and flash toasts in `resources/js/app/`. Import them with the `@/` alias. Keep types used by only one page in the page file.
 
 ## Backend-to-Frontend Conventions
 
-- Render pages from `web` routes using `inertia.Render("Resource/Page", inertia.Props{...})`. Inertia routes must run `inertia.Middleware` (registered on the `web` middleware group in `bootstrap/app.go`).
+- Render pages from `web` routes with `route.Inertia("/path", "Owner/Produk")` or a handler returning `inertia.Render("Owner/Produk", inertia.Props{...})`. Inertia routes must run `inertia.Middleware` (registered on the `web` middleware group in `bootstrap/app.go`).
+- Pass real data as props by calling the same `services`/`actions` function the JSON API uses; never send empty placeholders and never fetch `/api/v1` from an owner or cashier page.
+- Wrap protected pages with `auth.Authenticate{}` and `authn.WebTenant{}`, then the RBAC gates (`authn.Role`, `authn.RequireTier`).
+- Mutating routes call the same service and finish with `inertia.Flash(r, "success", ...)` plus `web.Back()` or `web.Redirect(...)`, so `useForm` and `router` work without an `/api/v1` prefix. Validation failures from `r.Validate` redirect back with the page's `errors` prop automatically.
+- Keep `/api/v1` for stateless clients and the terminal: `GET /api/v1/pos/terminal-info` and `POST /api/v1/auth/cashier-pin`.
 - Pass only the props the page needs—avoid exposing sensitive fields (mark secret model fields with `json:"-"`).
 - Use the `Share` function on `inertia.Middleware` in `bootstrap/app.go` for shared props, such as an authenticated user summary or the app name.
 - For a one-time message after a form submission, call `inertia.Flash` before returning the redirect. Read the message from `usePage().flash` and check its type before rendering it, for example with `typeof toast === 'string'`.

@@ -18,16 +18,6 @@ import (
 	"app/support/token"
 )
 
-// CashierSummary is one row of the owner's cashier list.
-type CashierSummary struct {
-	ID                uuid.UUID        `json:"id"`
-	FullName          string           `json:"full_name"`
-	CashierCode       *string          `json:"cashier_code"`
-	IsActive          bool             `json:"is_active"`
-	PINStatus         models.PINStatus `json:"pin_status"`
-	TransactionsToday int              `json:"transactions_today"`
-}
-
 // CashierInput is the owner-entered profile of a new cashier account.
 type CashierInput struct {
 	FullName    string
@@ -41,64 +31,6 @@ type CashierUpdate struct {
 	CashierCode *string
 	IsActive    *bool
 	PIN         *string
-}
-
-// ListCashiers returns every cashier of the tenant with today's completed
-// transaction count and the PIN lock state.
-func ListCashiers(ctx context.Context, tenantID uuid.UUID) ([]CashierSummary, error) {
-	cashiers, err := model.Query[models.User]().
-		WhereEq("tenant_id", tenantID).
-		WhereEq("role", models.RoleCashier).
-		OrderBy("full_name").
-		Get(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list cashiers: %w", err)
-	}
-
-	summaries := make([]CashierSummary, 0, len(cashiers))
-	for _, cashier := range cashiers {
-		summary, err := Summarize(ctx, cashier)
-		if err != nil {
-			return nil, err
-		}
-
-		summaries = append(summaries, summary)
-	}
-
-	return summaries, nil
-}
-
-// Summarize describes one cashier with today's completed transaction count.
-func Summarize(ctx context.Context, cashier models.User) (CashierSummary, error) {
-	total, err := TransactionsToday(ctx, cashier.TenantID, cashier.ID)
-	if err != nil {
-		return CashierSummary{}, err
-	}
-
-	return CashierSummary{
-		ID:                cashier.ID,
-		FullName:          cashier.FullName,
-		CashierCode:       cashier.CashierCode,
-		IsActive:          cashier.IsActive,
-		PINStatus:         cashier.PINStatus(date.Now(ctx)),
-		TransactionsToday: total,
-	}, nil
-}
-
-// TransactionsToday counts the tenant's non-cancelled orders a cashier recorded
-// since the start of the current day.
-func TransactionsToday(ctx context.Context, tenantID, cashierID uuid.UUID) (int, error) {
-	total, err := db.Table("orders").
-		WhereEq("tenant_id", tenantID).
-		WhereEq("cashier_id", cashierID).
-		WhereGe("ordered_at", date.StartOfDay(date.Now(ctx))).
-		WhereNe("status", models.StatusCancelled).
-		Count(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("count today's orders: %w", err)
-	}
-
-	return total, nil
 }
 
 // RotateTerminalToken mints a new terminal token for the tenant and stores only
@@ -229,8 +161,13 @@ func DeleteCashier(ctx context.Context, cashier *models.User) (bool, error) {
 }
 
 // AuthenticateCashierPIN verifies a terminal token's cashier PIN. The row is
-// locked while the attempt counter moves, and a missing or inactive cashier
-// still burns a bcrypt comparison so timing does not reveal the account.
+// locked while the attempt counter moves, and a missing cashier still burns a
+// bcrypt comparison so timing does not reveal the account.
+//
+// A cashier without a stored PIN hash is rejected outright. hash.CheckLogin is
+// deliberately not used: given an empty hash it only performs dummy work and
+// returns false, so using its result would either accept every PIN for a
+// cashless row or never count the failure.
 func AuthenticateCashierPIN(ctx context.Context, tenantID, cashierID uuid.UUID, pin string) (models.User, error) {
 	var cashier models.User
 	var rejected error
@@ -241,7 +178,7 @@ func AuthenticateCashierPIN(ctx context.Context, tenantID, cashierID uuid.UUID, 
 			cashierID, tenantID, models.RoleCashier,
 		)
 		if db.IsNotFound(err) {
-			hash.From(ctx).CheckLogin(pin, "")
+			burnPINCheck(ctx, pin)
 			rejected = CashierPINRejected{}
 
 			return nil
@@ -256,13 +193,13 @@ func AuthenticateCashierPIN(ctx context.Context, tenantID, cashierID uuid.UUID, 
 
 			return nil
 		}
-		if !locked.IsActive || locked.PINHash == nil {
-			hash.From(ctx).CheckLogin(pin, "")
+		if locked.PINHash == nil {
 			rejected = CashierPINRejected{}
 
 			return nil
 		}
-		if !hash.From(ctx).CheckLogin(pin, *locked.PINHash) {
+		if !locked.IsActive || !hash.Check(pin, *locked.PINHash) {
+			burnPINCheck(ctx, pin)
 			locked.RegisterFailedPIN(now)
 			if _, err := db.Table("users").WhereEq("id", locked.ID).Update(ctx, db.Values{
 				"pin_failed_attempts": locked.PINFailAttempts,
@@ -296,6 +233,12 @@ func AuthenticateCashierPIN(ctx context.Context, tenantID, cashierID uuid.UUID, 
 	}
 
 	return cashier, nil
+}
+
+// burnPINCheck spends one bcrypt round on a rejected PIN so a missing account
+// costs the same as a wrong one, and so a burst of guesses costs the server.
+func burnPINCheck(ctx context.Context, pin string) {
+	hash.From(ctx).CheckLogin(pin, "")
 }
 
 // TerminalTokenRejected answers a request whose terminal token matches no shop.

@@ -236,6 +236,28 @@ func TestDeletingCashierWithSalesDeactivatesInsteadOfRemoving(t *testing.T) {
 	}
 }
 
+func TestCashierPINRejectsAnyOtherSixDigitPIN(t *testing.T) {
+	client := tests.New(t)
+	owner := register(t, client, "owner@example.com")
+	cashier := createCashier(t, client, owner.Token, "Kasir Andi", "K01", "123456")
+	terminal := rotateTerminalToken(t, client, owner.Token)
+
+	for _, pin := range []string{"000000", "111111", "123457"} {
+		client.PostJSON("/api/v1/auth/cashier-pin", map[string]any{
+			"terminal_token": terminal.TerminalToken,
+			"cashier_id":     cashier.ID.String(),
+			"pin":            pin,
+		}).AssertUnauthorized()
+	}
+
+	client.WithToken(owner.Token).GetJSON("/api/v1/cashiers").
+		AssertOK().
+		AssertJSONPath("data.cashiers.0.pin_status", "ACTIVE")
+
+	signed := signInCashier(t, client, terminal.TerminalToken, cashier.ID, "123456")
+	client.WithToken(signed).GetJSON("/api/v1/me").AssertOK()
+}
+
 func TestCashierPINRequiresSixDigits(t *testing.T) {
 	client := tests.New(t)
 	owner := register(t, client, "owner@example.com")

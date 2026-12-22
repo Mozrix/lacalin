@@ -3,59 +3,21 @@
 package products
 
 import (
-	"context"
-	"strings"
-	"time"
+	"net/http"
 	"uuid"
 
 	"go.laravel.com/db"
-	"go.laravel.com/model"
+	"go.laravel.com/inertia"
 	"go.laravel.com/numeric"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/handlers/authn"
 	"app/models"
-	"app/support/scope"
+	"app/services"
 )
-
-// stockQuery computes each product's available portions as the minimum over its
-// recipe of stock / takaran, or NULL when the product has no recipe (unlimited).
-const stockQuery = `select p.id, p.category, p.name, p.image_url, p.selling_price, p.hpp_amount,
-       p.is_active, p.created_at,
-       case when count(pr.raw_material_id) = 0 then null
-            else floor(min(rm.current_stock / pr.quantity_required))::int
-       end as available_stock
-from products p
-left join product_recipes pr on pr.product_id = p.id
-left join raw_materials rm on rm.id = pr.raw_material_id
-where p.tenant_id = ?
-group by p.id
-order by p.category, p.name`
-
-const stockQueryOne = `select p.id, p.category, p.name, p.image_url, p.selling_price, p.hpp_amount,
-       p.is_active, p.created_at,
-       case when count(pr.raw_material_id) = 0 then null
-            else floor(min(rm.current_stock / pr.quantity_required))::int
-       end as available_stock
-from products p
-left join product_recipes pr on pr.product_id = p.id
-left join raw_materials rm on rm.id = pr.raw_material_id
-where p.tenant_id = ? and p.id = ?
-group by p.id`
-
-type Stock struct {
-	ID             uuid.UUID       `json:"id"`
-	Category       string          `json:"category"`
-	Name           string          `json:"name"`
-	ImageURL       *string         `json:"image_url"`
-	SellingPrice   numeric.Decimal `json:"selling_price"`
-	HPPAmount      numeric.Decimal `json:"hpp_amount"`
-	IsActive       bool            `json:"is_active"`
-	CreatedAt      time.Time       `json:"created_at"`
-	AvailableStock *int            `json:"available_stock"`
-}
 
 type StoreProduct struct {
 	Category     string          `json:"category"`
@@ -95,18 +57,18 @@ func (f *UpdateProduct) Rules() validation.Rules {
 	)
 }
 
-// List returns the tenant's products with their live derived stock.
-func List(ctx context.Context, tenantID uuid.UUID) ([]Stock, error) {
-	return db.Select[Stock](ctx, stockQuery, tenantID)
-}
-
-// Index lists the tenant's products with their live derived stock.
+// Index lists the tenant's products with their live derived stock. A cashier
+// gets the sellable card only, without the cost price.
 func Index(r *web.Request) *web.Response {
 	tenant := authn.CurrentTenant(r)
 
-	rows, err := List(r, tenant.ID)
+	rows, err := services.ProductsWithStock(r, tenant.ID)
 	if err != nil {
 		return web.Fail(err)
+	}
+
+	if isCashier(r) {
+		return web.JSON(services.POSProducts(rows))
 	}
 
 	return web.JSON(rows)
@@ -116,22 +78,27 @@ func Index(r *web.Request) *web.Response {
 func Show(r *web.Request) *web.Response {
 	tenant := authn.CurrentTenant(r)
 
-	product, err := scope.Route[models.Product](r, tenant.ID, "id")
+	product, guard := productFromRoute(r, tenant.ID)
+	if guard != nil {
+		return guard
+	}
+
+	stock, err := services.ProductWithStock(r, tenant.ID, product.ID)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	stock, err := db.SelectOne[Stock](r, stockQueryOne, tenant.ID, product.ID)
+	recipes, err := services.RecipeLines(r, product.ID)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	recipes, err := db.Select[models.ProductRecipe](r,
-		"select product_id, raw_material_id, quantity_required from product_recipes where product_id = ?",
-		product.ID,
-	)
-	if err != nil {
-		return web.Fail(err)
+	if isCashier(r) {
+		return web.JSON(map[string]any{
+			"product":         stock.WithoutCost(),
+			"recipes":         recipes,
+			"available_stock": stock.AvailableStock,
+		})
 	}
 
 	return web.JSON(map[string]any{
@@ -150,16 +117,15 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	product := models.Product{
-		TenantID:     tenant.ID,
+	product, err := actions.CreateProduct(r, tenant.ID, actions.ProductInput{
 		Category:     form.Category,
 		Name:         form.Name,
-		ImageURL:     optionalString(form.ImageURL),
+		ImageURL:     form.ImageURL,
 		SellingPrice: form.SellingPrice,
 		HPPAmount:    form.HPPAmount,
-		IsActive:     form.IsActive == nil || *form.IsActive,
-	}
-	if err := model.Create(r, &product); err != nil {
+		IsActive:     form.IsActive,
+	})
+	if err != nil {
 		return web.Fail(err)
 	}
 
@@ -171,9 +137,9 @@ func Store(r *web.Request) *web.Response {
 func Update(r *web.Request) *web.Response {
 	tenant := authn.CurrentTenant(r)
 
-	product, err := scope.Route[models.Product](r, tenant.ID, "id")
-	if err != nil {
-		return web.Fail(err)
+	product, guard := productFromRoute(r, tenant.ID)
+	if guard != nil {
+		return guard
 	}
 
 	form, err := r.Validate[UpdateProduct]()
@@ -181,15 +147,7 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	values := db.Values{
-		"category":      form.Category,
-		"name":          form.Name,
-		"image_url":     form.ImageURL,
-		"selling_price": form.SellingPrice,
-		"hpp_amount":    form.HPPAmount,
-		"is_active":     form.IsActive,
-	}
-	if err := model.Update(r, &product, values); err != nil {
+	if err := actions.UpdateProduct(r, &product, productUpdate(form)); err != nil {
 		return web.Fail(err)
 	}
 
@@ -200,12 +158,12 @@ func Update(r *web.Request) *web.Response {
 func Destroy(r *web.Request) *web.Response {
 	tenant := authn.CurrentTenant(r)
 
-	product, err := scope.Route[models.Product](r, tenant.ID, "id")
-	if err != nil {
-		return web.Fail(err)
+	product, guard := productFromRoute(r, tenant.ID)
+	if guard != nil {
+		return guard
 	}
 
-	err = model.Delete(r, &product)
+	err := actions.DeleteProduct(r, &product)
 	if db.FailureOf(err) == db.ForeignKeyViolation {
 		return web.Abortf(409, "Produk tidak dapat dihapus karena sudah pernah terjual.")
 	}
@@ -216,10 +174,152 @@ func Destroy(r *web.Request) *web.Response {
 	return web.NoContent()
 }
 
-func optionalString(value string) *string {
-	if strings.TrimSpace(value) == "" {
-		return nil
+func productUpdate(form UpdateProduct) actions.ProductUpdate {
+	update := actions.ProductUpdate{}
+	if value, ok := form.Category.Get(); ok {
+		update.Category = &value
+	}
+	if value, ok := form.Name.Get(); ok {
+		update.Name = &value
+	}
+	if value, ok := form.ImageURL.Get(); ok {
+		update.ImageURL = &value
+	}
+	if value, ok := form.SellingPrice.Get(); ok {
+		update.SellingPrice = &value
+	}
+	if value, ok := form.HPPAmount.Get(); ok {
+		update.HPPAmount = &value
+	}
+	if value, ok := form.IsActive.Get(); ok {
+		update.IsActive = &value
 	}
 
-	return &value
+	return update
+}
+
+// Page renders the catalog with each product's live stock, its takaran, and the
+// materials a new takaran may reference.
+func Page(r *web.Request) *web.Response {
+	tenant := authn.CurrentTenant(r)
+
+	products, err := services.ProductsWithStock(r, tenant.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	recipes, err := services.ProductRecipes(r, tenant.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	materials, err := services.Materials(r, tenant.ID, services.MaterialFilters{})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("Owner/Produk", inertia.Props{
+		"products":  products,
+		"recipes":   recipes,
+		"materials": materials,
+	})
+}
+
+// StorePage creates a product from the catalog form.
+func StorePage(r *web.Request) *web.Response {
+	tenant := authn.CurrentTenant(r)
+
+	form, err := r.Validate[StoreProduct]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if _, err := actions.CreateProduct(r, tenant.ID, actions.ProductInput{
+		Category:     form.Category,
+		Name:         form.Name,
+		ImageURL:     form.ImageURL,
+		SellingPrice: form.SellingPrice,
+		HPPAmount:    form.HPPAmount,
+		IsActive:     form.IsActive,
+	}); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "success", "Produk "+form.Name+" ditambahkan.")
+
+	return web.Back()
+}
+
+// UpdatePage edits a product from the catalog form.
+func UpdatePage(r *web.Request) *web.Response {
+	tenant := authn.CurrentTenant(r)
+
+	product, guard := productFromRoute(r, tenant.ID)
+	if guard != nil {
+		return guard
+	}
+
+	form, err := r.Validate[UpdateProduct]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := actions.UpdateProduct(r, &product, productUpdate(form)); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "success", "Perubahan produk disimpan.")
+
+	return web.Back()
+}
+
+// DestroyPage removes a product, or explains why past sales keep it.
+func DestroyPage(r *web.Request) *web.Response {
+	tenant := authn.CurrentTenant(r)
+
+	product, guard := productFromRoute(r, tenant.ID)
+	if guard != nil {
+		return guard
+	}
+
+	err := actions.DeleteProduct(r, &product)
+	if db.FailureOf(err) == db.ForeignKeyViolation {
+		inertia.Flash(r, "error", "Produk tidak dapat dihapus karena sudah pernah terjual.")
+
+		return web.Back()
+	}
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "success", "Produk "+product.Name+" dihapus.")
+
+	return web.Back()
+}
+
+// isCashier reports whether the caller holds the counter role, so read handlers
+// can answer with the cashier view of a record instead of the full one.
+func isCashier(r *web.Request) bool {
+	user := models.CurrentUser(r)
+
+	return user != nil && user.Role == models.RoleCashier
+}
+
+// productFromRoute loads the product named by the route inside the tenant,
+// answering 404 for another tenant's product.
+func productFromRoute(r *web.Request, tenantID uuid.UUID) (models.Product, *web.Response) {
+	productID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		return models.Product{}, web.Abort(http.StatusNotFound)
+	}
+
+	product, err := services.Product(r, tenantID, productID)
+	if db.IsNotFound(err) {
+		return models.Product{}, web.Abort(http.StatusNotFound)
+	}
+	if err != nil {
+		return models.Product{}, web.Fail(err)
+	}
+
+	return product, nil
 }

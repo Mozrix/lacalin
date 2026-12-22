@@ -1,4 +1,4 @@
-import type { Cashier } from '../../lib/api';
+import type { Cashier } from '@/shared/lib/types';
 
 type CashierRowProps = {
     cashier: Cashier;

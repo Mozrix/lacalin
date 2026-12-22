@@ -42,6 +42,9 @@ func CashierPIN(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if suspended(&tenant, &cashier) {
+		return api.Forbidden(suspendedMessage)
+	}
 
 	signed, err := IssueFor(r, &cashier, &tenant, "", cashierSessionTTL)
 	if err != nil {

@@ -1,4 +1,4 @@
-import type { TerminalCashier } from '../../lib/terminal';
+import type { TerminalCashier } from '@/shared/lib/types';
 
 type CashierPickerProps = {
     cashiers: TerminalCashier[];

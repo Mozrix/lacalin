@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
-import type { Cashier } from '../../lib/api';
-import Dialog from '../ui/Dialog';
-import PinField from './PinField';
+import type { Cashier } from '@/shared/lib/types';
+import Dialog from '@/shared/components/ui/Dialog';
+import PinField from '@/shared/components/PinField';
 
 export type CashierFormInput = {
     full_name: string;

@@ -6,14 +6,16 @@ This is a full-stack Laravel for Go application with an Inertia + React + TypeSc
 
 - `bootstrap/app.go` — Application options (`bootstrap.Options()`), routes, middleware, database drivers, migrations, seeders, commands, schedule, listeners, jobs, and services.
 - `routes/` — Route definitions (`web.go`, `api.go`, `channels.go`).
-- `handlers/` — Request handler packages organized by resource.
+- `handlers/` — Request handler packages organized by resource. Each resource exposes its JSON action (`Index`, `Store`, …) for `/api/v1` and its Inertia action (`Page`, `StorePage`, …) for the browser.
 - `models/` — Database models (and `CurrentUser`).
-- `services/` — Application services built in `services.New` and accessed via `services.From(ctx)`.
+- `services/` — Shared read models, queries, and resolved views used by both the API and the Inertia handlers; application services built in `services.New` and accessed via `services.From(ctx)`.
+- `actions/` — Multi-step domain writes (checkout, restock, cashier accounts) shared by both surfaces.
 - `commands/` — Console commands and scheduled tasks.
 - `jobs/` — Queued jobs.
 - `events/` & `listeners/` — Application events and listeners.
 - `database/` — Migrations, seeders, and factories.
-- `resources/js/pages/` — Inertia React page components.
+- `resources/js/pages/` — Inertia React pages grouped per role (`Public/`, `Auth/`, `Owner/`, `Cashier/`, `Admin/`) plus `Error.tsx`; the component name in `routes/web.go` matches the path under `pages/` one to one.
+- `resources/js/components/<domain>/` — Feature components per domain; `resources/js/shared/` — reusable UI and helpers; `resources/js/app/` — shell layout, navigation, and flash toasts.
 - `tests/feature/` — Feature and direct component tests using `tests.New(t)`.
 
 ## Commands

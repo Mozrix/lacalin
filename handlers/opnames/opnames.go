@@ -7,6 +7,7 @@ import (
 	"uuid"
 
 	"go.laravel.com/db"
+	"go.laravel.com/inertia"
 	"go.laravel.com/numeric"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
@@ -14,6 +15,7 @@ import (
 
 	"app/actions"
 	"app/handlers/authn"
+	"app/models"
 )
 
 type Opname struct {
@@ -27,26 +29,48 @@ func (f *Opname) Rules() validation.Rules {
 	)
 }
 
+// Store sets the counted stock and answers with the updated material.
 func Store(r *web.Request) *web.Response {
+	material, guard := opname(r)
+	if guard != nil {
+		return guard
+	}
+
+	return web.JSON(material)
+}
+
+// StorePage records the counted stock from the warehouse form.
+func StorePage(r *web.Request) *web.Response {
+	material, guard := opname(r)
+	if guard != nil {
+		return guard
+	}
+
+	inertia.Flash(r, "success", "Hasil opname "+material.Name+" disimpan.")
+
+	return web.Back()
+}
+
+func opname(r *web.Request) (models.RawMaterial, *web.Response) {
 	tenant := authn.CurrentTenant(r)
 
 	materialID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
-		return web.Abort(http.StatusNotFound)
+		return models.RawMaterial{}, web.Abort(http.StatusNotFound)
 	}
 
 	form, err := r.Validate[Opname]()
 	if err != nil {
-		return web.Fail(err)
+		return models.RawMaterial{}, web.Fail(err)
 	}
 
 	material, err := actions.Opname(r, tenant.ID, materialID, form.ActualStock, form.Note)
 	if db.IsNotFound(err) {
-		return web.Abort(http.StatusNotFound)
+		return models.RawMaterial{}, web.Abort(http.StatusNotFound)
 	}
 	if err != nil {
-		return web.Fail(err)
+		return models.RawMaterial{}, web.Fail(err)
 	}
 
-	return web.JSON(material)
+	return material, nil
 }

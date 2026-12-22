@@ -1,13 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { Link, router } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 
-import ApiStatusListener from '../components/ApiStatusListener';
-import { currentSession, refreshSession } from '../lib/api';
-import type { Plan } from '../lib/api';
-import { formatRupiah } from '../lib/format';
-import { canReach, currentRole, homeForRole, ownerNav } from '../lib/rbac';
-import type { Role } from '../lib/rbac';
+import FlashToast from '@/app/components/FlashToast';
+import type { PageProps } from '@/shared/lib/types';
+import { formatRupiah } from '@/shared/lib/format';
+import { canReach, currentRole, ownerNav } from '@/app/navigation';
 
 const planPrice: Record<string, number> = {
     PREMIUM: 80000,
@@ -29,42 +27,15 @@ export default function OwnerLayout({
     title = 'Ringkasan Usaha Hari Ini',
 }: OwnerLayoutProps) {
     const [collapsed, setCollapsed] = useState(false);
-    const [plan, setPlan] = useState<Plan | null>(() => currentSession()?.plan ?? null);
-    const [role, setRole] = useState<Role>(() => currentRole(currentSession()));
-    const [userName, setUserName] = useState(() => currentSession()?.user.full_name ?? 'Pemilik');
-    const [businessName, setBusinessName] = useState(() => currentSession()?.tenant.business_name ?? 'Toko Anda');
+    const account = usePage<PageProps>().props.auth ?? null;
+    const plan = account?.plan ?? null;
+    const role = currentRole(account);
+    const userName = account?.user.full_name ?? 'Pemilik';
+    const businessName = account?.tenant.business_name ?? 'Toko Anda';
 
-    useEffect(() => {
-        if (currentSession() === null) {
-            router.visit('/login');
-
-            return;
-        }
-
-        void refreshSession().then((session) => {
-            if (session === null) {
-                return;
-            }
-
-            const nextRole = currentRole(session);
-            setPlan(session.plan);
-            setRole(nextRole);
-            setUserName(session.user.full_name);
-            setBusinessName(session.tenant.business_name);
-
-            if (nextRole === 'CASHIER') {
-                router.visit('/kasir');
-
-                return;
-            }
-
-            const item = ownerNav.find((nav) => nav.key === active);
-
-            if (item && !canReach(item, session.plan, nextRole)) {
-                router.visit(homeForRole(nextRole, session.plan));
-            }
-        });
-    }, [active]);
+    function logout() {
+        router.post('/logout');
+    }
 
     const textClass = collapsed ? 'hidden' : '';
     const ojolConnected = plan?.ojol_sync === true;
@@ -282,7 +253,7 @@ export default function OwnerLayout({
                         </span>
                         <span>Akses Kasir</span>
                     </Link>
-                    {/* User Profile Dropdown Trigger */}
+                    {/* User Profile + Logout */}
                     <button
                         className="flex items-center gap-2.5 pl-2 pr-2.5 py-1.5 rounded-lg hover:bg-surface-container-low transition-colors duration-150"
                         type="button"
@@ -298,8 +269,16 @@ export default function OwnerLayout({
                                 {plan?.label ?? 'Owner'}
                             </span>
                         </div>
-                        <span className="material-symbols-outlined text-on-surface-variant" style={{ fontSize: 18 }}>
-                            expand_more
+                    </button>
+                    <button
+                        aria-label="Keluar"
+                        className="w-9 h-9 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low flex items-center justify-center transition-colors duration-150"
+                        title="Keluar"
+                        type="button"
+                        onClick={logout}
+                    >
+                        <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
+                            logout
                         </span>
                     </button>
                 </div>
@@ -310,7 +289,7 @@ export default function OwnerLayout({
             >
                 <div className="p-8 max-w-[1440px] mx-auto flex flex-col gap-6">{children}</div>
             </main>
-            <ApiStatusListener />
+            <FlashToast />
         </div>
     );
 }
