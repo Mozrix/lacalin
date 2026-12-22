@@ -9,6 +9,7 @@ import TerminalTokenCard from '@/components/cashiers/TerminalTokenCard';
 import ConfirmDialog from '@/shared/components/ui/ConfirmDialog';
 import OwnerLayout from '@/app/layouts/OwnerLayout';
 import type { Cashier, PageProps, TerminalToken } from '@/shared/lib/types';
+import { copyText } from '@/shared/lib/terminal';
 
 type DialogState =
     | { kind: 'closed' }
@@ -182,12 +183,15 @@ export default function KasirManagement({ cashiers }: Props) {
             return;
         }
 
-        try {
-            await navigator.clipboard.writeText(terminal.terminal_url);
+        const copiedOk = await copyText(terminal.terminal_url);
+
+        if (copiedOk) {
+            setDialogError(null);
             setCopied(true);
-        } catch {
-            setDialogError('Tidak dapat menyalin link. Salin URL secara manual.');
+            return;
         }
+
+        setDialogError('Tidak dapat menyalin link. Salin URL secara manual.');
     }
 
     function closeDialog() {

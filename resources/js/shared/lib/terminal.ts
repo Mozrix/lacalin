@@ -5,6 +5,48 @@ import type { TerminalInfo } from './types';
 
 const terminalKey = 'larisa.terminal_token';
 
+// The Clipboard API is only available in a secure context (HTTPS or localhost).
+// Production deployments reached over plain HTTP throw, so the copy path falls
+// back to the legacy execCommand approach and then to a manual selection.
+export async function copyText(text: string): Promise<boolean> {
+    if (typeof navigator !== 'undefined' && navigator.clipboard !== undefined && window.isSecureContext) {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch {
+            // Fall through to the legacy path below.
+        }
+    }
+
+    return copyTextFallback(text);
+}
+
+function copyTextFallback(text: string): boolean {
+    if (typeof document === 'undefined') {
+        return false;
+    }
+
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '0';
+    textarea.style.left = '0';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+
+    try {
+        textarea.select();
+        textarea.setSelectionRange(0, text.length);
+
+        return document.execCommand('copy');
+    } catch {
+        return false;
+    } finally {
+        document.body.removeChild(textarea);
+    }
+}
+
 export type TerminalResult<T> = { ok: true; data: T } | { ok: false; status?: number; message: string };
 
 export function storeTerminalToken(token: string): void {
