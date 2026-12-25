@@ -7,6 +7,7 @@ import (
 
 	"app/models"
 	"app/services/security"
+	"app/support/clientip"
 )
 
 // sqliProbe matches the shapes a SQL-injection probe takes in a request's path
@@ -45,7 +46,7 @@ func recordProbe(r *web.Request, target string) {
 
 	if err := security.RecordEvent(r, security.Event{
 		Type:      models.SecuritySQLISuspect,
-		IPAddress: r.IP(),
+		IPAddress: clientip.FromRequest(r),
 		Path:      path,
 		UserAgent: userAgent(r),
 	}); err != nil {

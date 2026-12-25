@@ -13,6 +13,7 @@ import (
 	"app/actions"
 	"app/models"
 	"app/services/security"
+	"app/support/clientip"
 )
 
 // webSessionTTL is how long a browser sign-in stays listed as active before the
@@ -163,7 +164,7 @@ func openWebSession(r *web.Request, user *models.User, tenant *models.Tenant) {
 		UserID:    user.ID,
 		TenantID:  &tenant.ID,
 		Role:      string(user.Role),
-		IPAddress: r.IP(),
+		IPAddress: clientip.FromRequest(r),
 		UserAgent: userAgent(r),
 		TTL:       webSessionTTL,
 	})
@@ -180,7 +181,7 @@ func openWebSession(r *web.Request, user *models.User, tenant *models.Tenant) {
 func noteLoginFailed(r *web.Request, email string) {
 	reportEvent(r, security.Event{
 		Type:       models.SecurityLoginFailed,
-		IPAddress:  r.IP(),
+		IPAddress:  clientip.FromRequest(r),
 		Identifier: email,
 		Path:       r.URL.Path,
 		UserAgent:  userAgent(r),
@@ -199,7 +200,7 @@ func notePINRejected(r *web.Request, err error) {
 
 	reportEvent(r, security.Event{
 		Type:      eventType,
-		IPAddress: r.IP(),
+		IPAddress: clientip.FromRequest(r),
 		Path:      r.URL.Path,
 		UserAgent: userAgent(r),
 	})

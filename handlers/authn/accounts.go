@@ -15,6 +15,7 @@ import (
 	"app/services"
 	"app/services/security"
 	"app/support/api"
+	"app/support/clientip"
 )
 
 type RegisterForm struct {
@@ -165,7 +166,7 @@ func sessionToken(r *web.Request, user *models.User, tenant *models.Tenant, ttl 
 		UserID:    user.ID,
 		TenantID:  &tenant.ID,
 		Role:      string(user.Role),
-		IPAddress: r.IP(),
+		IPAddress: clientip.FromRequest(r),
 		UserAgent: userAgent(r),
 		TTL:       ttl,
 	})

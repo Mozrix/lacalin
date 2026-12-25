@@ -7,6 +7,7 @@ import (
 
 	"app/models"
 	"app/services/security"
+	"app/support/clientip"
 )
 
 // NoteRateLimited records a 429 in the security trail. It sits in front of a
@@ -28,7 +29,7 @@ func (NoteRateLimited) Handle(r *web.Request, next web.Next) *web.Response {
 
 	if err := security.RecordEvent(r, security.Event{
 		Type:      models.SecurityRateLimited,
-		IPAddress: r.IP(),
+		IPAddress: clientip.FromRequest(r),
 		Path:      r.URL.Path,
 		UserAgent: userAgent(r),
 	}); err != nil {
