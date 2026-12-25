@@ -12,6 +12,7 @@ import (
 
 	"app/handlers/admin"
 	"app/handlers/authn"
+	"app/handlers/billing"
 	"app/handlers/cashiers"
 	"app/handlers/cashiertokens"
 	"app/handlers/cashiertransactions"
@@ -106,6 +107,11 @@ func Web(route *routing.Router, cfg *config.Config) {
 	secured.Get("/langganan", settings.LanggananPage).
 		Middleware(owner).
 		WithHead(head.Head{Title: "Larisa — Langganan Larisa", TitleTemplate: "%s"})
+	// Subscription billing lives on the session routes like the counter QRIS: the
+	// browser keeps its cookie and CSRF, and the owner gate — not the Pro plan
+	// filter — decides who may pay, so a FREE shop can still upgrade.
+	secured.Get("/langganan/qris", billing.StatusPage).Middleware(owner)
+	secured.Post("/langganan/qris", billing.SubscribePage).Middleware(owner)
 	secured.Put("/pengaturan", settings.UpdatePage).Middleware(owner, pro)
 	secured.Post("/pengaturan/qris", paymentconfigs.StoreQRISPage).Middleware(owner, pro)
 	secured.Put("/pengaturan/qris/auto-verify", paymentconfigs.AutoVerifyPage).Middleware(owner, pro)

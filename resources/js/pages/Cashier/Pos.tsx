@@ -35,6 +35,7 @@ type PaymentMode = 'manual' | 'qris';
 type Props = {
     products: ProductStock[];
     payment: POSPaymentStatus;
+    qris_configured: boolean;
 };
 
 const CRITICAL_STOCK = 5;
@@ -96,7 +97,7 @@ function roleBadge(role: string): string {
     }
 }
 
-export default function Kasir({ products: productStock, payment }: Props) {
+export default function Kasir({ products: productStock, payment, qris_configured: qrisConfigured }: Props) {
     const page = usePage<PageProps>();
     const account = page.props.auth ?? null;
     const products = useMemo(() => productStock.map(toProduct), [productStock]);
@@ -307,9 +308,19 @@ export default function Kasir({ products: productStock, payment }: Props) {
         );
     }
 
+    // A shop with no sticker saved cannot take a QRIS charge, so the button stays
+    // shut and the server would refuse the charge anyway.
+    function payQris() {
+        if (!qrisConfigured) {
+            return;
+        }
+
+        setPaying('qris');
+    }
+
     // The QRIS dialog charges the cart on the server, so the page no longer posts
     // the order itself: that would record the sale twice.
-    const qrisReady = paying === 'qris';
+    const qrisReady = paying === 'qris' && qrisConfigured;
 
     return (
         <div className="flex h-screen overflow-hidden bg-surface text-on-surface font-body-md text-body-md antialiased selection:bg-primary-fixed selection:text-on-primary-fixed">
@@ -574,14 +585,21 @@ export default function Kasir({ products: productStock, payment }: Props) {
                                 </button>
                                 <button
                                     className="flex-1 py-3 px-4 rounded-lg bg-secondary text-on-secondary font-label-lg text-label-lg font-semibold hover:bg-secondary/90 transition-all duration-150 active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-secondary"
-                                    disabled={isEmpty || processing}
+                                    disabled={isEmpty || processing || !qrisConfigured}
+                                    title={qrisConfigured ? undefined : 'QRIS belum diatur di Pengaturan'}
                                     type="button"
-                                    onClick={() => setPaying('qris')}
+                                    onClick={() => payQris()}
                                 >
                                     <span className="material-symbols-outlined text-[20px]">qr_code_2</span>
                                     Bayar QRIS
                                 </button>
                             </div>
+                            {!qrisConfigured && (
+                                <p className="font-body-sm text-body-sm text-on-surface-variant">
+                                    QRIS belum diatur di Pengaturan. Pembayaran tunai tetap bisa dicatat lewat Cetak
+                                    Struk.
+                                </p>
+                            )}
                         </div>
                     </aside>
                 </main>

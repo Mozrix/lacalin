@@ -2,10 +2,11 @@ import { usePage } from '@inertiajs/react';
 
 import OwnerLayout from '@/app/layouts/OwnerLayout';
 import BillingCard from '@/components/owner/BillingCard';
-import type { PageProps, Tenant } from '@/shared/lib/types';
+import type { BillingStatus, PageProps, Tenant } from '@/shared/lib/types';
 
 type Props = {
     tenant: Tenant;
+    billing: BillingStatus;
 };
 
 const planPrice: Record<string, string> = {
@@ -22,8 +23,8 @@ const planBenefits: Record<string, string[]> = {
 
 // OwnerLangganan is the shop's own billing screen: the current plan, what each
 // tier unlocks, and the QRIS invoice that extends it. It reuses BillingCard, so
-// the unique three-digit code and auto-expiry stay in one place.
-export default function OwnerLangganan({ tenant }: Props) {
+// the benefit modal and the QR polling stay in one place.
+export default function OwnerLangganan({ tenant, billing }: Props) {
     const plan = usePage<PageProps>().props.auth?.plan ?? null;
     const tier = tenant.subscription_tier;
 
@@ -55,6 +56,7 @@ export default function OwnerLangganan({ tenant }: Props) {
             </section>
 
             <BillingCard
+                billing={billing}
                 expiresAt={tenant.subscription_expires_at}
                 tier={tenant.subscription_tier}
             />

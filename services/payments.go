@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"uuid"
 
@@ -53,7 +54,7 @@ func POSPaymentStatus(ctx context.Context, tenantID uuid.UUID) (PaymentStatus, e
 	}
 	if err == nil {
 		static := config.QRISRawString
-		status.Configured = true
+		status.Configured = strings.TrimSpace(static) != ""
 		status.StaticQRIS = &static
 		status.Merchant = config.MerchantName
 		status.AutoVerify = config.IsAutoVerifyEnabled
@@ -140,6 +141,27 @@ func lastIntent(ctx context.Context, tenantID uuid.UUID) (*models.PaymentIntent,
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list last intent: %w", err)
+	}
+
+	return &intent, nil
+}
+
+// PendingSubscription reads the owner's open subscription invoice, or nil when
+// none is still payable. The billing panel polls this so a matched notification
+// closes the QR without the owner reloading the page.
+func PendingSubscription(ctx context.Context, tenantID uuid.UUID) (*models.PaymentIntent, error) {
+	intent, err := db.SelectOne[models.PaymentIntent](ctx,
+		"select * from payment_intents where tenant_id = ? and type = ? order by created_at desc limit 1",
+		tenantID, models.IntentSubscription,
+	)
+	if db.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list pending subscription: %w", err)
+	}
+	if !intent.Pending(date.Now(ctx)) {
+		return nil, nil
 	}
 
 	return &intent, nil

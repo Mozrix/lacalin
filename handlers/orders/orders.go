@@ -170,6 +170,19 @@ func StorePage(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	// A QRIS sale needs the shop's sticker before anything is written, so a
+	// shop with none is refused with a validation error instead of a draft
+	// order left behind by a failed charge.
+	if paymentMethod(&form.OrderForm) == models.PaymentQRIS {
+		configured, err := actions.QRISConfigured(r, authn.CurrentTenant(r).ID)
+		if err != nil {
+			return web.Fail(err)
+		}
+		if !configured {
+			return web.Invalid("payment_method", actions.ErrPaymentConfigMissing.Error())
+		}
+	}
+
 	tenant, result, guard := checkout(r, StoreOrder{OrderForm: form.OrderForm}, true)
 	if guard != nil {
 		return guard

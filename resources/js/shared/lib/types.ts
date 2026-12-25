@@ -315,12 +315,8 @@ export type QRISPaymentConfig = {
     listener_token?: string;
 };
 
-export type BillingInvoice = {
-    intent: PaymentIntent;
-    plan: SubscriptionTier;
-    price: string;
-    merchant: string;
-    dynamic_qris: string;
+export type BillingStatus = {
+    intent: PaymentIntent | null;
 };
 
 // Flash is what a redirect may carry; Inertia types its values as unknown, so
@@ -332,6 +328,7 @@ export type Flash = {
     terminal_token?: unknown;
     pairing_token?: unknown;
     listener_token?: unknown;
+    billing_intent?: unknown;
 };
 
 // Super admin console types. Tenant payloads deliberately carry no hashes or

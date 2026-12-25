@@ -147,6 +147,16 @@ func OpenIntentPage(r *web.Request) *web.Response {
 		return web.Invalid("items", buildErr.Error())
 	}
 
+	// Check the sticker before the draft order is written, so an unconfigured
+	// shop gets a field error and never a stray PENDING_PAYMENT order.
+	configured, err := actions.QRISConfigured(r, tenant.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !configured {
+		return web.Invalid("items", actions.ErrPaymentConfigMissing.Error())
+	}
+
 	user := models.CurrentUser(r)
 
 	draft, err := actions.OpenDraftOrder(r, tenant, actions.CheckoutInput{

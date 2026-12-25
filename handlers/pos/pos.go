@@ -39,6 +39,11 @@ func Page(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	qrisConfigured, err := actions.QRISConfigured(r, tenant.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	// The receipt belongs to the sale that just settled: hand it over once in
 	// the flash and keep it out of the persistent prop, so a reload, leaving
 	// for another screen, or browser history never reopens it.
@@ -52,7 +57,11 @@ func Page(r *web.Request) *web.Response {
 		payment.Receipt = nil
 	}
 
-	return inertia.Render("Cashier/Pos", inertia.Props{"products": products, "payment": payment})
+	return inertia.Render("Cashier/Pos", inertia.Props{
+		"products":        products,
+		"payment":         payment,
+		"qris_configured": qrisConfigured,
+	})
 }
 
 // Lock renders the shift lock screen and marks the session as locked, so typing

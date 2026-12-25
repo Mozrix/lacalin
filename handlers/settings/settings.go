@@ -89,19 +89,32 @@ func Page(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	billing, err := services.PendingSubscription(r, tenant.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("Owner/Pengaturan", inertia.Props{
 		"tenant":      tenant,
 		"qris_config": qris,
+		"billing":     map[string]any{"intent": billing},
 	})
 }
 
 // LanggananPage renders the shop's own billing screen: the current plan and the
-// QRIS invoice that extends it.
+// QRIS invoice that extends it. The pending invoice rides along so the redirect
+// after opening one lands on the page with the QR panel ready to poll.
 func LanggananPage(r *web.Request) *web.Response {
 	tenant := authn.CurrentTenant(r)
 
+	intent, err := services.PendingSubscription(r, tenant.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("Owner/Langganan", inertia.Props{
-		"tenant": tenant,
+		"tenant":  tenant,
+		"billing": map[string]any{"intent": intent},
 	})
 }
 

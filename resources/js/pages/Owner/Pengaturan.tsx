@@ -6,7 +6,7 @@ import OwnerLayout from '@/app/layouts/OwnerLayout';
 import BillingCard from '@/components/owner/BillingCard';
 import QrisPaymentCard from '@/components/owner/QrisPaymentCard';
 import { formatPercent, parsePercent } from '@/shared/lib/format';
-import type { PageProps, QRISPaymentConfig, Tenant } from '@/shared/lib/types';
+import type { BillingStatus, PageProps, QRISPaymentConfig, Tenant } from '@/shared/lib/types';
 
 const planPrice: Record<string, string> = {
     PREMIUM: 'Rp 80.000',
@@ -65,9 +65,10 @@ function TaxRow({ label, description, enabled, rate, onToggle, onRateChange }: T
 type Props = {
     tenant: Tenant;
     qris_config: QRISPaymentConfig;
+    billing: BillingStatus;
 };
 
-export default function Pengaturan({ tenant, qris_config }: Props) {
+export default function Pengaturan({ tenant, qris_config, billing }: Props) {
     const plan = usePage<PageProps>().props.auth?.plan ?? null;
     const [businessName, setBusinessName] = useState(tenant.business_name);
     const [pb1Enabled, setPb1Enabled] = useState(Number(tenant.pb1_tax_pct) > 0);
@@ -233,6 +234,7 @@ export default function Pengaturan({ tenant, qris_config }: Props) {
                 </div>
                 <div className="w-full xl:w-[42%] flex flex-col gap-6">
                     <BillingCard
+                        billing={billing}
                         expiresAt={tenant.subscription_expires_at}
                         tier={tenant.subscription_tier}
                     />

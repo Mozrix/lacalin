@@ -57,6 +57,10 @@ const (
 // ErrPlanNotBillable reports a subscribe to the FREE tier, which costs nothing.
 var ErrPlanNotBillable = errors.New("Paket Gratis tidak perlu tagihan.")
 
+// ErrBillingQRISMissing reports the platform's own QRIS sticker was never saved,
+// so the owner has no admin QR to pay the subscription invoice with.
+var ErrBillingQRISMissing = errors.New("QRIS admin Larisa belum dikonfigurasi. Hubungi admin platform.")
+
 var (
 	ErrPaymentConfigMissing = errors.New("Toko belum mengonfigurasi QRIS statis.")
 	// ErrQRISNotConfigured refuses a listener-token rotation or a toggle on a
@@ -280,6 +284,21 @@ func QRISConfig(ctx context.Context, tenantID uuid.UUID) (models.TenantPaymentCo
 	return config, nil
 }
 
+// QRISConfigured reports whether the shop holds a usable sticker: the row
+// exists and its payload is not blank after trimming. A shop with no row is
+// simply unconfigured, never an error, so the POS can shut its QRIS button.
+func QRISConfigured(ctx context.Context, tenantID uuid.UUID) (bool, error) {
+	config, err := QRISConfig(ctx, tenantID)
+	if errors.Is(err, ErrPaymentConfigMissing) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+
+	return strings.TrimSpace(config.QRISRawString) != "", nil
+}
+
 func loadPaymentConfig(ctx context.Context, tenantID uuid.UUID) (models.TenantPaymentConfig, bool, error) {
 	config, err := db.SelectOne[models.TenantPaymentConfig](ctx,
 		"select * from tenant_payment_configs where tenant_id = ?", tenantID,
@@ -371,7 +390,17 @@ func openIntent(ctx context.Context, tenantID uuid.UUID, orderID *uuid.UUID, bas
 	if err != nil {
 		return models.PaymentIntent{}, err
 	}
-	if !found {
+
+	sticker := ""
+	if found {
+		sticker = strings.TrimSpace(config.QRISRawString)
+	}
+
+	// A charge with no draft order is a QRIS charge, so it needs the shop's
+	// sticker. A counter sale keeps its draft and settles by the method the
+	// cashier picked, so it still opens when nothing is configured: the intent
+	// then carries no QRIS payload and is confirmed by hand for the receipt.
+	if sticker == "" && orderID == nil {
 		return models.PaymentIntent{}, ErrPaymentConfigMissing
 	}
 
@@ -416,9 +445,13 @@ func openIntent(ctx context.Context, tenantID uuid.UUID, orderID *uuid.UUID, bas
 				return fmt.Errorf("payment intent: retire pending: %w", err)
 			}
 
-			dynamic, err := qris.Dynamic(config.QRISRawString, amount)
-			if err != nil {
-				return paymentConfigError{reason: qrisReason(err)}
+			var dynamic *string
+			if sticker != "" {
+				payload, err := qris.Dynamic(sticker, amount)
+				if err != nil {
+					return paymentConfigError{reason: qrisReason(err)}
+				}
+				dynamic = &payload
 			}
 
 			intent = models.PaymentIntent{
@@ -428,7 +461,7 @@ func openIntent(ctx context.Context, tenantID uuid.UUID, orderID *uuid.UUID, bas
 				BaseAmount:        base,
 				UniqueCode:        code,
 				FinalAmount:       amount,
-				DynamicQRISString: &dynamic,
+				DynamicQRISString: dynamic,
 				Status:            models.IntentPending,
 				ExpiresAt:         now.Add(posIntentTTL),
 				CreatedAt:         now,
@@ -728,7 +761,9 @@ type BillingInvoice struct {
 
 // Subscribe opens a Larisa invoice for the owner's chosen plan. The intent keeps
 // its tenant so a matched notification, which carries no tenant, still resolves
-// the owner being billed; the plan upgrades only once the payment settles.
+// the owner being billed; the plan upgrades only once the payment settles. The
+// invoice pays the plan price exactly: no unique code is added, so a shop paying
+// a subscription never competes for the counter's marker band.
 func Subscribe(ctx context.Context, tenant models.Tenant, plan models.SubscriptionTier) (BillingInvoice, error) {
 	price, ok := planPrice(plan)
 	if !ok {
@@ -740,7 +775,7 @@ func Subscribe(ctx context.Context, tenant models.Tenant, plan models.Subscripti
 		return BillingInvoice{}, err
 	}
 	if !found {
-		return BillingInvoice{}, ErrPaymentConfigMissing
+		return BillingInvoice{}, ErrBillingQRISMissing
 	}
 
 	now := date.Now(ctx)
@@ -752,10 +787,8 @@ func Subscribe(ctx context.Context, tenant models.Tenant, plan models.Subscripti
 		return BillingInvoice{}, fmt.Errorf("billing: retire pending invoice: %w", err)
 	}
 
-	code, amount, err := uniqueFinalAmountFor(ctx, tenant.ID, models.IntentSubscription, price)
-	if err != nil {
-		return BillingInvoice{}, err
-	}
+	code := 0
+	amount := price
 
 	dynamic, err := qris.Dynamic(config.QRISRawString, amount)
 	if err != nil {
