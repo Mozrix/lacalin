@@ -123,7 +123,7 @@ export default function Pengaturan({ tenant, qris_config, billing }: Props) {
                     href="/pengaturan/premium"
                 >
                     <span className="material-symbols-outlined text-[18px]">phonelink_lock</span>
-                    <span>Pairing HP Kasir</span>
+                    <span>Pairing HP Operasional</span>
                 </Link>
             </div>
             {error !== null && (

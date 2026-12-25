@@ -76,9 +76,9 @@ func Web(route *routing.Router, cfg *config.Config) {
 	secured.Get("/dashboard", dashboard.Page).
 		Name("dashboard").
 		WithHead(head.Head{Title: "Larisa — Laba Riil Usaha | Dashboard", TitleTemplate: "%s"})
-	secured.Get("/lapkeu", reports.Page).
+	secured.Get("/keuangan", reports.Page).
 		Middleware(owner, pro).
-		WithHead(head.Head{Title: "Larisa — Lapkeu & Laba Bersih", TitleTemplate: "%s"})
+		WithHead(head.Head{Title: "Larisa — Keuangan & Laba Bersih", TitleTemplate: "%s"})
 
 	secured.Get("/produk", products.Page).
 		Middleware(owner, pro).
@@ -95,6 +95,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 	secured.Put("/gudang/{id}", rawmaterials.UpdatePage).Middleware(owner, pro)
 	secured.Post("/gudang/{id}/restock", restocks.StorePage).Middleware(owner, pro)
 	secured.Post("/gudang/{id}/opname", opnames.StorePage).Middleware(owner, pro)
+	secured.Post("/gudang/restock-requests/{id}/fulfill", restockrequests.FulfilPage).Middleware(owner, pro)
 
 	secured.Get("/riwayat", orders.Page).
 		Middleware(owner, pro).
@@ -123,13 +124,13 @@ func Web(route *routing.Router, cfg *config.Config) {
 	secured.Post("/pengaturan/perangkat", devicepairings.StorePage).Middleware(owner, premium)
 	secured.Delete("/pengaturan/perangkat/{id}", devicepairings.DestroyPage).Middleware(owner, premium)
 
-	secured.Get("/pengaturan/kasir", cashiers.Page).
+	secured.Get("/kasir", cashiers.Page).
 		Middleware(owner).
 		WithHead(head.Head{Title: "Larisa — Manajemen Kasir & Akses POS", TitleTemplate: "%s"})
-	secured.Post("/pengaturan/kasir", cashiers.StorePage).Middleware(owner)
-	secured.Put("/pengaturan/kasir/{id}", cashiers.UpdatePage).Middleware(owner)
-	secured.Delete("/pengaturan/kasir/{id}", cashiers.DestroyPage).Middleware(owner)
-	secured.Post("/pengaturan/kasir/terminal-token", cashiertokens.StorePage).Middleware(owner)
+	secured.Post("/kasir", cashiers.StorePage).Middleware(owner)
+	secured.Put("/kasir/{id}", cashiers.UpdatePage).Middleware(owner)
+	secured.Delete("/kasir/{id}", cashiers.DestroyPage).Middleware(owner)
+	secured.Post("/kasir/terminal-token", cashiertokens.StorePage).Middleware(owner)
 
 	secured.Get("/cashier", pos.Page).
 		Middleware(pos.ShiftLocked{}).

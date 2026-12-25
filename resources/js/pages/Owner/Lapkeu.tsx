@@ -4,28 +4,31 @@ import { router } from '@inertiajs/react';
 
 import OwnerLayout from '@/app/layouts/OwnerLayout';
 import { channelLabel, formatDecimalRupiah, toNumber } from '@/shared/lib/format';
-import type { FinanceReport } from '@/shared/lib/types';
+import type { FinanceDaily, FinanceReport } from '@/shared/lib/types';
 
 type Props = {
-    finance: FinanceReport;
+    daily: FinanceDaily[];
     filters: {
         from: string;
         to: string;
     };
+    // Older payloads sent the whole report; read it too so a stale prop never crashes the page.
+    finance?: FinanceReport;
 };
 
-export default function Lapkeu({ finance, filters }: Props) {
+export default function Lapkeu({ daily, filters, finance }: Props) {
     const [from, setFrom] = useState(filters.from);
     const [to, setTo] = useState(filters.to);
 
-    const summary = finance.summary;
-    const channels = finance.channels;
+    const rows = daily ?? finance?.daily ?? [];
+    const summary = finance?.summary;
+    const channels = finance?.channels ?? [];
     const maxChannelGross = Math.max(...channels.map((channel) => toNumber(channel.gross_sales)), 1);
 
     function applyRange(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
 
-        router.get('/lapkeu', { from, to }, { preserveState: true, preserveScroll: true });
+        router.get('/keuangan', { from, to }, { preserveState: true, preserveScroll: true });
     }
 
     return (
@@ -34,7 +37,10 @@ export default function Lapkeu({ finance, filters }: Props) {
                 <div>
                     <h1 className="font-headline-lg text-headline-lg text-on-surface">Lapkeu &amp; Laba Bersih</h1>
                     <p className="font-body-md text-body-md text-on-surface-variant mt-1">
-                        Periode {finance.from} s/d {finance.to} • {summary.order_count} pesanan selesai.
+                        {filters.from || filters.to
+                            ? `Rentang ${filters.from || 'awal'} s/d ${filters.to || 'hari ini'} • `
+                            : 'Semua riwayat • '}
+                        {rows.length} hari tercatat, terbaru lebih dulu.
                     </p>
                 </div>
                 <form className="flex flex-wrap items-end gap-3" onSubmit={applyRange}>
@@ -74,6 +80,7 @@ export default function Lapkeu({ finance, filters }: Props) {
                     </button>
                 </form>
             </div>
+            {summary && (
             <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
                 <div className="bg-primary-container text-on-primary rounded-card p-5 border border-primary shadow-sm">
                     <p className="font-label-md text-label-md text-primary-fixed-dim">Laba Bersih Riil</p>
@@ -101,7 +108,9 @@ export default function Lapkeu({ finance, filters }: Props) {
                     </p>
                 </div>
             </section>
+            )}
             <section className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+                {summary && (
                 <div className="bg-surface-container-lowest rounded-card p-5 border border-outline-variant shadow-sm overflow-x-auto">
                     <h2 className="font-headline-sm text-headline-sm text-on-surface mb-4">Rincian per Kanal</h2>
                     <table className="w-full min-w-[520px] text-left">
@@ -156,6 +165,7 @@ export default function Lapkeu({ finance, filters }: Props) {
                         </tbody>
                     </table>
                 </div>
+                )}
                 <div className="bg-surface-container-lowest rounded-card p-5 border border-outline-variant shadow-sm overflow-x-auto">
                     <h2 className="font-headline-sm text-headline-sm text-on-surface mb-4">Tren Harian</h2>
                     <table className="w-full min-w-[420px] text-left">
@@ -173,7 +183,7 @@ export default function Lapkeu({ finance, filters }: Props) {
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-outline-variant/50">
-                            {finance.daily.map((day) => (
+                            {rows.map((day) => (
                                 <tr key={day.date}>
                                     <td className="py-3 font-body-md text-body-md text-on-surface tabular-nums">
                                         {day.date}
@@ -186,7 +196,7 @@ export default function Lapkeu({ finance, filters }: Props) {
                                     </td>
                                 </tr>
                             ))}
-                            {finance.daily.length === 0 && (
+                            {rows.length === 0 && (
                                 <tr>
                                     <td
                                         className="py-6 text-center font-body-sm text-body-sm text-on-surface-variant"

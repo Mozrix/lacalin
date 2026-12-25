@@ -294,6 +294,33 @@ func RequestRestock(ctx context.Context, tenantID uuid.UUID, input RestockReques
 	return request, nil
 }
 
+// FulfilRestockRequest marks one of the tenant's restock requests as handled.
+// Only PENDING leaves its status, so a repeated call is a safe no-op and stock
+// stays untouched: the purchase is recorded separately through Restock.
+func FulfilRestockRequest(ctx context.Context, tenantID, requestID uuid.UUID) (models.RestockRequest, error) {
+	request, err := model.Query[models.RestockRequest]().
+		WhereEq("tenant_id", tenantID).
+		Find(ctx, requestID)
+	if err != nil {
+		return models.RestockRequest{}, fmt.Errorf("fulfil restock request: %w", err)
+	}
+
+	if request.Status != models.RestockPending {
+		return request, nil
+	}
+
+	if _, err := db.Exec(ctx,
+		"update restock_requests set status = ? where id = ? and tenant_id = ? and status = ?",
+		models.RestockFulfilled, request.ID, tenantID, models.RestockPending,
+	); err != nil {
+		return models.RestockRequest{}, fmt.Errorf("fulfil restock request: %w", err)
+	}
+
+	request.Status = models.RestockFulfilled
+
+	return request, nil
+}
+
 // nextMaterialSKU returns the tenant's next free BHN-nnn warehouse code.
 func nextMaterialSKU(ctx context.Context, tenantID uuid.UUID) (string, error) {
 	highest, err := db.SelectOne[int64](ctx, `select coalesce(max(nullif(regexp_replace(sku, '^BHN-', ''), '')::int), 0)

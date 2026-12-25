@@ -24,10 +24,11 @@ erd_kamus_database_larisa.md
 /.agents/skills
 /.kilo
 /docs
-/tests
+/tests/feature
 DIFFERENTIAL_REVIEW_REPORT.md
 CLAUDE.md
 SKILLS.md
 .agents/skills/inertia-frontend/SKILL.md
 AGENTS.md
 prd_update_larisa_v1_1.md
+tests/feature/*

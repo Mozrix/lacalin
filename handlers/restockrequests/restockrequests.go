@@ -75,3 +75,26 @@ func Store(r *web.Request) *web.Response {
 
 	return web.Back()
 }
+
+// FulfilPage marks the tenant's restock request as handled from the owner's
+// warehouse table, answering 404 for another tenant's request.
+func FulfilPage(r *web.Request) *web.Response {
+	tenant := authn.CurrentTenant(r)
+
+	requestID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	if _, err := actions.FulfilRestockRequest(r, tenant.ID, requestID); err != nil {
+		if db.IsNotFound(err) {
+			return web.Abort(http.StatusNotFound)
+		}
+
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "success", "Pengajuan restock ditandai selesai.")
+
+	return web.Back()
+}

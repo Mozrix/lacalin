@@ -49,11 +49,24 @@ type orderResponse struct {
 }
 
 type financeResponse struct {
-	Summary struct {
-		OrderCount int             `json:"order_count"`
+	Daily []struct {
+		Date       string          `json:"date"`
 		GrossSales numeric.Decimal `json:"gross_sales"`
 		COGS       numeric.Decimal `json:"cogs"`
-	} `json:"summary"`
+	} `json:"daily"`
+}
+
+// dailyTotals sums the daily-only payload so tests can assert period totals.
+func dailyTotals(t *testing.T, report financeResponse) (gross, cogs numeric.Decimal) {
+	t.Helper()
+
+	gross, cogs = numeric.MustParse("0"), numeric.MustParse("0")
+	for _, day := range report.Daily {
+		gross = gross.Add(day.GrossSales)
+		cogs = cogs.Add(day.COGS)
+	}
+
+	return gross, cogs
 }
 
 func register(t *testing.T, client *laraveltest.Client, email string) session {
@@ -366,13 +379,14 @@ func TestFinanceReportSumsCompletedOrders(t *testing.T) {
 	report := client.WithToken(session.Token).GetJSON("/api/v1/reports/finance").
 		AssertOK().JSON[financeResponse]()
 
-	if report.Summary.OrderCount != 1 {
-		t.Fatalf("expected 1 order, got %d", report.Summary.OrderCount)
+	if len(report.Daily) != 1 {
+		t.Fatalf("expected 1 daily row, got %d", len(report.Daily))
 	}
-	if !report.Summary.GrossSales.Equal(numeric.MustParse("30000")) {
-		t.Fatalf("expected gross 30000, got %s", report.Summary.GrossSales)
+	gross, cogs := dailyTotals(t, report)
+	if !gross.Equal(numeric.MustParse("30000")) {
+		t.Fatalf("expected gross 30000, got %s", gross)
 	}
-	if !report.Summary.COGS.Equal(numeric.MustParse("10000")) {
-		t.Fatalf("expected cogs 10000, got %s", report.Summary.COGS)
+	if !cogs.Equal(numeric.MustParse("10000")) {
+		t.Fatalf("expected cogs 10000, got %s", cogs)
 	}
 }

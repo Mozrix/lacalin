@@ -58,8 +58,8 @@ export default function OwnerLayout({
                 {/* Top Section: Brand + Store Identity + Navigation */}
                 <div className="flex flex-col gap-5">
                     {/* Brand Header */}
-                    <div className="flex items-center justify-between px-1">
-                        <div className="flex items-center gap-2.5 overflow-hidden">
+                    <div className="flex items-center justify-between px-1 gap-2">
+                        {/* <div className="flex items-center gap-2.5 overflow-hidden">
                             <div className="w-8 h-8 rounded-xl bg-primary-fixed flex items-center justify-center shrink-0">
                                 <span className="font-headline-sm text-headline-sm text-on-primary-fixed font-bold">
                                     L
@@ -73,6 +73,15 @@ export default function OwnerLayout({
                                     Laba Riil Usaha
                                 </div>
                             </div>
+                        </div> */}
+                        <div className="w-8 h-8 rounded-lg bg-primary-fixed/15 text-primary-fixed flex items-center justify-center shrink-0">
+                            <span className="material-symbols-outlined">storefront</span>
+                        </div>
+                        <div className={`min-w-0 flex-1 ${textClass}`}>
+                            <p className="font-label-lg text-label-lg text-on-primary truncate">{businessName}</p>
+                            <p className="font-label-sm text-label-sm text-on-primary-container truncate">
+                                {plan?.label ?? 'Memuat paket...'}
+                            </p>
                         </div>
                         <button
                             aria-label="Toggle Sidebar"
@@ -85,28 +94,6 @@ export default function OwnerLayout({
                             </span>
                         </button>
                     </div>
-                    {/* Store Selector Card */}
-                    <button
-                        className="w-full bg-primary/40 border border-on-primary-container/20 rounded-lg p-2.5 flex items-center gap-2.5 overflow-hidden text-left hover:bg-primary/60 transition-colors duration-150 active:scale-[0.99]"
-                        title={businessName}
-                        type="button"
-                    >
-                        <div className="w-8 h-8 rounded-lg bg-primary-fixed/15 text-primary-fixed flex items-center justify-center shrink-0">
-                            <span className="material-symbols-outlined">storefront</span>
-                        </div>
-                        <div className={`min-w-0 flex-1 ${textClass}`}>
-                            <p className="font-label-lg text-label-lg text-on-primary truncate">{businessName}</p>
-                            <p className="font-label-sm text-label-sm text-on-primary-container truncate">
-                                {plan?.label ?? 'Memuat paket...'}
-                            </p>
-                        </div>
-                        <span
-                            className={`material-symbols-outlined text-on-primary-container shrink-0 ${textClass}`}
-                            style={{ fontSize: 18 }}
-                        >
-                            expand_more
-                        </span>
-                    </button>
                     {/* Navigation Menu List */}
                     <nav aria-label="Main Navigation" className="flex flex-col gap-1">
                         {ownerNav.map((item) => {
@@ -217,12 +204,7 @@ export default function OwnerLayout({
             >
                 {/* Left Side: Dynamic Breadcrumb & Title */}
                 <div className="flex items-center gap-2">
-                    <span className="font-body-sm text-body-sm text-on-surface-variant">{section}</span>
-                    <span className="text-outline-variant">/</span>
                     <h1 className="font-headline-sm text-headline-sm text-on-surface">{title}</h1>
-                </div>
-                {/* Right Utility Cluster */}
-                <div className="flex items-center gap-3">
                     {/* Live Sync Status Pill */}
                     {ojolConnected ? (
                         <div className="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-primary-fixed/60 border border-primary-fixed-dim/50 text-on-primary-fixed">
@@ -243,10 +225,13 @@ export default function OwnerLayout({
                             <span className="font-label-md text-label-md">Auto-Sync Ojol Nonaktif</span>
                         </Link>
                     )}
+                </div>
+                {/* Right Utility Cluster */}
+                <div className="flex items-center gap-3">
                     {/* Quick Action Button */}
                     <Link
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary-container hover:bg-primary text-on-primary font-label-lg text-label-lg transition-colors duration-150 active:scale-[0.98]"
-                        href="/pengaturan/kasir"
+                        href="/kasir"
                     >
                         <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
                             manage_accounts
@@ -257,6 +242,7 @@ export default function OwnerLayout({
                     <button
                         className="flex items-center gap-2.5 pl-2 pr-2.5 py-1.5 rounded-lg hover:bg-surface-container-low transition-colors duration-150"
                         type="button"
+                        onClick={() => window.location.href = '/pengaturan'}
                     >
                         <div className="w-8 h-8 rounded-full bg-primary-container text-on-primary flex items-center justify-center font-label-md text-label-md font-semibold shrink-0">
                             {initials}

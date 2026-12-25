@@ -114,6 +114,7 @@ const Gudang: ResolvedComponent = ({ materials: materialRows, products, restock_
     const [restockTarget, setRestockTarget] = useState<MaterialRow | null>(null);
     const [restockQty, setRestockQty] = useState('');
     const [restocking, setRestocking] = useState(false);
+    const [fulfillingId, setFulfillingId] = useState<string | null>(null);
 
     const modalOpen = formOpen || editTarget !== null || restockTarget !== null;
 
@@ -317,6 +318,33 @@ const Gudang: ResolvedComponent = ({ materials: materialRows, products, restock_
             },
         );
     }
+
+    function handleFulfil(request: RestockRequestRow) {
+        if (fulfillingId !== null) {
+            return;
+        }
+
+        setFulfillingId(request.id);
+        setError(null);
+
+        router.post(
+            `/gudang/restock-requests/${request.id}/fulfill`,
+            {},
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setFulfillingId(null);
+                },
+                onError: (errors: Record<string, string>) => {
+                    setFulfillingId(null);
+                    setError(Object.values(errors)[0] ?? 'Pengajuan restock tidak dapat ditandai selesai.');
+                },
+                onFinish: () => {
+                    setFulfillingId(null);
+                },
+            },
+        );
+    }
     return (
         <>
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -458,6 +486,9 @@ const Gudang: ResolvedComponent = ({ materials: materialRows, products, restock_
                                 <th className="py-3 px-6 font-label-sm text-label-sm text-on-surface-variant uppercase">
                                     Waktu
                                 </th>
+                                <th className="py-3 px-6 font-label-sm text-label-sm text-on-surface-variant uppercase text-right">
+                                    Aksi
+                                </th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-outline-variant/60">
@@ -485,13 +516,37 @@ const Gudang: ResolvedComponent = ({ materials: materialRows, products, restock_
                                     <td className="py-4 px-6 font-body-sm text-body-sm text-on-surface-variant tabular-nums">
                                         {formatClock(request.created_at)}
                                     </td>
+                                    <td className="py-4 px-6 text-right">
+                                        {request.status === 'PENDING' ? (
+                                            <button
+                                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-primary-container hover:bg-primary text-on-primary font-label-md text-label-md transition-all duration-150 active:scale-95 shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
+                                                type="button"
+                                                disabled={fulfillingId !== null}
+                                                onClick={() => handleFulfil(request)}
+                                            >
+                                                <span className="material-symbols-outlined text-[16px]">
+                                                    {fulfillingId === request.id ? 'progress_activity' : 'check'}
+                                                </span>
+                                                {fulfillingId === request.id ? 'Menyimpan...' : 'Selesai'}
+                                            </button>
+                                        ) : (
+                                            <span
+                                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] font-label-md text-label-md ${request.status === 'FULFILLED' ? 'bg-primary-fixed/60 text-on-primary-fixed' : 'bg-error-container text-on-error-container'}`}
+                                            >
+                                                <span className="material-symbols-outlined text-[16px]">
+                                                    {request.status === 'FULFILLED' ? 'check_circle' : 'block'}
+                                                </span>
+                                                {request.status === 'FULFILLED' ? 'Selesai' : 'Ditolak'}
+                                            </span>
+                                        )}
+                                    </td>
                                 </tr>
                             ))}
                             {restock_requests.length === 0 && (
                                 <tr>
                                     <td
                                         className="py-8 px-6 text-center font-body-sm text-body-sm text-on-surface-variant"
-                                        colSpan={6}
+                                        colSpan={7}
                                     >
                                         Tidak ada pengajuan restock yang menunggu.
                                     </td>

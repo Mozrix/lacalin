@@ -96,12 +96,12 @@ export default function KasirManagement({ cashiers }: Props) {
         };
 
         if (editing === null) {
-            router.post('/pengaturan/kasir', input, options);
+            router.post('/kasir', input, options);
 
             return;
         }
 
-        router.put(`/pengaturan/kasir/${editing.id}`, input, options);
+        router.put(`/kasir/${editing.id}`, input, options);
     }
 
     async function handleResetPin(pin: string) {
@@ -114,7 +114,7 @@ export default function KasirManagement({ cashiers }: Props) {
         setDialogError(null);
 
         router.put(
-            `/pengaturan/kasir/${cashier.id}`,
+            `/kasir/${cashier.id}`,
             { pin },
             {
                 preserveScroll: true,
@@ -139,7 +139,7 @@ export default function KasirManagement({ cashiers }: Props) {
         setSaving(true);
         setDialogError(null);
 
-        router.delete(`/pengaturan/kasir/${cashier.id}`, {
+        router.delete(`/kasir/${cashier.id}`, {
             preserveScroll: true,
             onSuccess: () => {
                 setSaving(false);
@@ -156,7 +156,7 @@ export default function KasirManagement({ cashiers }: Props) {
         setBusyId(cashier.id);
 
         router.put(
-            `/pengaturan/kasir/${cashier.id}`,
+            `/kasir/${cashier.id}`,
             { is_active: !cashier.is_active },
             {
                 preserveScroll: true,
@@ -169,7 +169,7 @@ export default function KasirManagement({ cashiers }: Props) {
         setRotating(true);
 
         router.post(
-            '/pengaturan/kasir/terminal-token',
+            '/kasir/terminal-token',
             {},
             {
                 preserveScroll: true,

@@ -84,10 +84,10 @@ export default function PengaturanPremium({ pairings }: Props) {
                         Pasangkan HP Android kasir agar pesanan ojol tersinkron otomatis ke riwayat toko.
                     </p>
                 </div>
-                <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-secondary-fixed text-on-secondary-fixed-variant font-label-md text-label-md">
-                    <span className="material-symbols-outlined text-[16px]">workspace_premium</span>
-                    {plan?.label ?? 'Paket Premium'}
-                </span>
+                <button className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-surface-container-low text-on-surface-container-low hover:bg-surface-container-low/80 font-label-lg text-label-lg transition-colors duration-150 active:scale-[0.98]" onClick={() => router.visit('/pengaturan')}>
+                    <span className="material-symbols-outlined text-[18px]">arrow_back</span>
+                    <span>Kembali</span>
+                </button>
             </div>
             {error !== null && (
                 <div

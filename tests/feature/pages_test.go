@@ -27,7 +27,7 @@ var signedInPages = []inertiaPage{
 	{"/produk", "Owner/Produk", "Larisa — Manajemen Produk"},
 	{"/riwayat", "Owner/Riwayat", "Larisa — Riwayat Pesanan"},
 	{"/gudang", "Owner/Gudang", "Larisa — Gudang Bahan Baku"},
-	{"/lapkeu", "Owner/Lapkeu", "Larisa — Lapkeu & Laba Bersih"},
+	{"/keuangan", "Owner/Lapkeu", "Larisa — Keuangan & Laba Bersih"},
 	{"/pengaturan", "Owner/Pengaturan", "Larisa — Pengaturan Toko & Langganan"},
 	{"/pengaturan/premium", "Owner/PengaturanPremium", "Larisa — Pairing HP Kasir & Auto Ojol"},
 	{"/pengaturan/kasir", "Owner/AksesKasir", "Larisa — Manajemen Kasir & Akses POS"},

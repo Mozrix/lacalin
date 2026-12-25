@@ -119,7 +119,7 @@ const Produk: ResolvedComponent = ({ products }: Props) => {
                             role="tab"
                             type="button"
                         >
-                            Katalog Menu
+                            Menu
                         </button>
                         <button
                             aria-selected={false}
@@ -127,7 +127,7 @@ const Produk: ResolvedComponent = ({ products }: Props) => {
                             role="tab"
                             type="button"
                         >
-                            Kalkulator HPP &amp; Harga Jual
+                            Kalkulator HPP
                         </button>
                     </div>
                 </div>

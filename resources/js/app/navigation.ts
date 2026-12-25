@@ -35,7 +35,7 @@ export const ownerNav: NavItem[] = [
     {
         key: 'gudang',
         icon: 'inventory_2',
-        label: 'Gudang Bahan Baku',
+        label: 'Bahan Baku',
         href: '/gudang',
         capability: 'manage_stock',
         roles: ['OWNER', 'SUPER_ADMIN'],
@@ -43,7 +43,7 @@ export const ownerNav: NavItem[] = [
     {
         key: 'produk',
         icon: 'restaurant_menu',
-        label: 'Produk & HPP',
+        label: 'Produk',
         href: '/produk',
         capability: 'manage_products',
         roles: ['OWNER', 'SUPER_ADMIN'],
@@ -59,8 +59,8 @@ export const ownerNav: NavItem[] = [
     {
         key: 'lapkeu',
         icon: 'account_balance_wallet',
-        label: 'Lapkeu',
-        href: '/lapkeu',
+        label: 'Keuangan',
+        href: '/keuangan',
         capability: 'view_finance',
         roles: ['OWNER', 'SUPER_ADMIN'],
     },
@@ -83,7 +83,7 @@ export const ownerNav: NavItem[] = [
         key: 'kasir-akses',
         icon: 'manage_accounts',
         label: 'Akses Kasir',
-        href: '/pengaturan/kasir',
+        href: '/kasir',
         roles: ['OWNER', 'SUPER_ADMIN'],
     },
 ];
