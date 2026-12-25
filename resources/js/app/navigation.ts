@@ -73,6 +73,13 @@ export const ownerNav: NavItem[] = [
         roles: ['OWNER', 'SUPER_ADMIN'],
     },
     {
+        key: 'langganan',
+        icon: 'workspace_premium',
+        label: 'Langganan',
+        href: '/langganan',
+        roles: ['OWNER', 'SUPER_ADMIN'],
+    },
+    {
         key: 'kasir-akses',
         icon: 'manage_accounts',
         label: 'Akses Kasir',
@@ -93,6 +100,8 @@ export type AdminNavItem = {
 export const adminNav: AdminNavItem[] = [
     { key: 'dashboard', icon: 'dashboard', label: 'Ringkasan SaaS', href: '/admin/dashboard' },
     { key: 'tenants', icon: 'storefront', label: 'Data UMKM & Paket', href: '/admin/tenants' },
+    { key: 'sessions', icon: 'devices', label: 'Sesi Aktif', href: '/admin/sessions' },
+    { key: 'security-logs', icon: 'shield', label: 'Log Keamanan', href: '/admin/security-logs' },
 ];
 
 // currentRole narrows the signed-in account to the role the owner shell knows.

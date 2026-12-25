@@ -31,8 +31,11 @@ type Claims struct {
 	Role             string    `json:"role"`
 	SubscriptionTier string    `json:"tier"`
 	Scope            string    `json:"scp,omitempty"`
-	IssuedAt         int64     `json:"iat"`
-	ExpiresAt        int64     `json:"exp"`
+	// Session is the user_sessions row this token belongs to. Force Logout
+	// revokes that row, so the token stops working on its next request.
+	Session   uuid.UUID `json:"sid,omitempty"`
+	IssuedAt  int64     `json:"iat"`
+	ExpiresAt int64     `json:"exp"`
 }
 
 func (c Claims) Expired(now time.Time) bool {

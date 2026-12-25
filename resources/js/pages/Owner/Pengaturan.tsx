@@ -3,8 +3,10 @@ import type { FormEvent } from 'react';
 import { Link, router, usePage } from '@inertiajs/react';
 
 import OwnerLayout from '@/app/layouts/OwnerLayout';
+import BillingCard from '@/components/owner/BillingCard';
+import QrisPaymentCard from '@/components/owner/QrisPaymentCard';
 import { formatPercent, parsePercent } from '@/shared/lib/format';
-import type { PageProps, Tenant } from '@/shared/lib/types';
+import type { PageProps, QRISPaymentConfig, Tenant } from '@/shared/lib/types';
 
 const planPrice: Record<string, string> = {
     PREMIUM: 'Rp 80.000',
@@ -62,9 +64,10 @@ function TaxRow({ label, description, enabled, rate, onToggle, onRateChange }: T
 
 type Props = {
     tenant: Tenant;
+    qris_config: QRISPaymentConfig;
 };
 
-export default function Pengaturan({ tenant }: Props) {
+export default function Pengaturan({ tenant, qris_config }: Props) {
     const plan = usePage<PageProps>().props.auth?.plan ?? null;
     const [businessName, setBusinessName] = useState(tenant.business_name);
     const [pb1Enabled, setPb1Enabled] = useState(Number(tenant.pb1_tax_pct) > 0);
@@ -224,6 +227,17 @@ export default function Pengaturan({ tenant }: Props) {
                     </div>
                 </section>
             </form>
+            <div className="flex flex-col xl:flex-row gap-6">
+                <div className="w-full xl:w-[58%] flex flex-col gap-6">
+                    <QrisPaymentCard initial={qris_config} />
+                </div>
+                <div className="w-full xl:w-[42%] flex flex-col gap-6">
+                    <BillingCard
+                        expiresAt={tenant.subscription_expires_at}
+                        tier={tenant.subscription_tier}
+                    />
+                </div>
+            </div>
         </OwnerLayout>
     );
 }

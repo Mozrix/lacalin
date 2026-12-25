@@ -65,14 +65,15 @@ func CashierSummaryOf(ctx context.Context, cashier models.User) (CashierSummary,
 	}, nil
 }
 
-// TransactionsToday counts the tenant's non-cancelled orders a cashier recorded
-// since the start of the current day.
+// TransactionsToday counts the tenant's settled orders a cashier recorded since
+// the start of the current day. A draft QRIS order waiting for its buyer is not
+// a sale yet, so only COMPLETED orders count.
 func TransactionsToday(ctx context.Context, tenantID, cashierID uuid.UUID) (int, error) {
 	total, err := db.Table("orders").
 		WhereEq("tenant_id", tenantID).
 		WhereEq("cashier_id", cashierID).
 		WhereGe("ordered_at", date.StartOfDay(date.Now(ctx))).
-		WhereNe("status", models.StatusCancelled).
+		WhereEq("status", models.StatusCompleted).
 		Count(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("count today's orders: %w", err)

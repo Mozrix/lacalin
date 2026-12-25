@@ -73,6 +73,24 @@ export function formatDate(iso: string): string {
     return date.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+// formatDateTime renders a timestamp as the console's audit tables show it:
+// date and 24-hour time, so two sign-ins a minute apart read differently.
+export function formatDateTime(iso: string): string {
+    const date = new Date(iso);
+
+    if (Number.isNaN(date.getTime())) {
+        return iso;
+    }
+
+    return date.toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+    });
+}
+
 const channelLabels: Record<string, string> = {
     DINE_IN: 'Dine-in',
     TAKEAWAY: 'Takeaway',

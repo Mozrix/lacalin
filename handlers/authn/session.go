@@ -12,7 +12,12 @@ import (
 
 	"app/actions"
 	"app/models"
+	"app/services/security"
 )
+
+// webSessionTTL is how long a browser sign-in stays listed as active before the
+// console stops showing it. It matches the owner session lifetime the API uses.
+const webSessionTTL = sessionTTL
 
 // ShowLogin renders the owner sign-in page.
 func ShowLogin(r *web.Request) *web.Response {
@@ -32,6 +37,8 @@ func StoreLogin(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if user == nil {
+		noteLoginFailed(r, form.Email)
+
 		return invalidCredentials()
 	}
 	if guard := passwordLoginGuard(user); guard != nil {
@@ -49,6 +56,7 @@ func StoreLogin(r *web.Request) *web.Response {
 	if err := auth.Login(r, user, false); err != nil {
 		return web.Fail(err)
 	}
+	openWebSession(r, user, &tenant)
 
 	return auth.RedirectIntended(homePath(user))
 }
@@ -70,7 +78,7 @@ func StoreRegister(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	_, user, err := actions.RegisterTenant(r, actions.NewTenant{
+	tenant, user, err := actions.RegisterTenant(r, actions.NewTenant{
 		BusinessName: form.BusinessName,
 		FullName:     form.FullName,
 		Email:        form.Email,
@@ -86,6 +94,7 @@ func StoreRegister(r *web.Request) *web.Response {
 	if err := auth.Login(r, &user, false); err != nil {
 		return web.Fail(err)
 	}
+	openWebSession(r, &user, &tenant)
 
 	inertia.Flash(r, "success", "Akun berhasil dibuat. Uji coba Premium 14 hari sudah aktif.")
 
@@ -124,6 +133,7 @@ func StoreShift(r *web.Request) *web.Response {
 
 	cashier, err := actions.AuthenticateCashierPIN(r, tenant.ID, form.CashierID, form.PIN)
 	if err != nil {
+		notePINRejected(r, err)
 		if pinRejected(err) {
 			return web.Invalid("pin", err.Error())
 		}
@@ -137,10 +147,70 @@ func StoreShift(r *web.Request) *web.Response {
 	if err := auth.Login(r, &cashier, false); err != nil {
 		return web.Fail(err)
 	}
+	openWebSession(r, &cashier, &tenant)
 
 	inertia.Flash(r, "success", "Shift dibuka. Selamat bekerja, "+cashier.FullName+".")
 
 	return web.Redirect("/cashier")
+}
+
+// openWebSession records a browser sign-in so the admin console can list it and
+// force-log it out. The session row is best effort: a failed write is reported
+// but the sign-in still stands, because the browser session cookie is the
+// credential here and it is already set.
+func openWebSession(r *web.Request, user *models.User, tenant *models.Tenant) {
+	id, err := security.OpenSession(r, security.NewSession{
+		UserID:    user.ID,
+		TenantID:  &tenant.ID,
+		Role:      string(user.Role),
+		IPAddress: r.IP(),
+		UserAgent: userAgent(r),
+		TTL:       webSessionTTL,
+	})
+	if err != nil {
+		r.Report(err)
+
+		return
+	}
+
+	stampWebSession(r, id)
+}
+
+// noteLoginFailed records a wrong email or password in the security trail.
+func noteLoginFailed(r *web.Request, email string) {
+	reportEvent(r, security.Event{
+		Type:       models.SecurityLoginFailed,
+		IPAddress:  r.IP(),
+		Identifier: email,
+		Path:       r.URL.Path,
+		UserAgent:  userAgent(r),
+	})
+}
+
+// notePINRejected records a failed or locked-out terminal PIN, so a run of
+// guesses at one kiosk shows up as a suspicious source in the console.
+func notePINRejected(r *web.Request, err error) {
+	eventType := models.SecurityLoginFailed
+
+	var locked actions.CashierLocked
+	if errors.As(err, &locked) {
+		eventType = models.SecurityPINLockout
+	}
+
+	reportEvent(r, security.Event{
+		Type:      eventType,
+		IPAddress: r.IP(),
+		Path:      r.URL.Path,
+		UserAgent: userAgent(r),
+	})
+}
+
+// reportEvent writes a security event and reports the error rather than failing
+// the request: an audit trail that cannot be written must never break a sign-in.
+func reportEvent(r *web.Request, event security.Event) {
+	if err := security.RecordEvent(r, event); err != nil {
+		r.Report(err)
+	}
 }
 
 // pinRejected reports whether a sign-in failed because of the PIN itself, so the

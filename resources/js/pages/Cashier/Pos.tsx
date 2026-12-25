@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, router, usePage } from '@inertiajs/react';
 
 import CashierSidebar from '@/components/pos/CashierSidebar';
+import QrisPaymentDialog from '@/components/pos/QrisPaymentDialog';
+import ReceiptDialog from '@/components/pos/ReceiptDialog';
+import type { ShownReceipt } from '@/components/pos/ReceiptPaper';
 import FlashToast from '@/app/components/FlashToast';
-import type { Order, PageProps, ProductStock, Receipt } from '@/shared/lib/types';
+import type { PageProps, POSPaymentStatus, ProductStock, Receipt } from '@/shared/lib/types';
 import { formatRupiah, toNumber } from '@/shared/lib/format';
 import { productImage } from '@/shared/lib/productImage';
 
@@ -25,14 +28,13 @@ type CartLine = {
     qty: number;
 };
 
-type ReceiptLine = {
-    name: string;
-    qty: number;
-    unitPrice: number;
-};
+// PaymentMode picks which counter button ran the sale: a manual settlement opens
+// the receipt once it is paid, a QRIS settlement shows the QR dialog.
+type PaymentMode = 'manual' | 'qris';
 
 type Props = {
     products: ProductStock[];
+    payment: POSPaymentStatus;
 };
 
 const CRITICAL_STOCK = 5;
@@ -94,7 +96,7 @@ function roleBadge(role: string): string {
     }
 }
 
-export default function Kasir({ products: productStock }: Props) {
+export default function Kasir({ products: productStock, payment }: Props) {
     const page = usePage<PageProps>();
     const account = page.props.auth ?? null;
     const products = useMemo(() => productStock.map(toProduct), [productStock]);
@@ -102,15 +104,59 @@ export default function Kasir({ products: productStock }: Props) {
     const [category, setCategory] = useState<'all' | 'Kopi' | 'Non-Kopi'>('all');
     const [quantities, setQuantities] = useState<Record<string, number>>({});
     const [service, setService] = useState<ServiceMode>('dine-in');
-    const [receipt, setReceipt] = useState<{ order: Order; lines: ReceiptLine[] } | null>(null);
+    const [paying, setPaying] = useState<PaymentMode | null>(null);
+    const [receipt, setReceipt] = useState<ShownReceipt | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [processing, setProcessing] = useState(false);
+    // "Lihat Struk" counts clicks so a closed receipt of a settled sale can be
+    // handed over once more without reopening on every re-render.
+    const [reopenReceipt, setReopenReceipt] = useState(0);
     const cashierName = account?.user.full_name ?? 'Kasir';
     const roleName = account?.user.role ?? 'CASHIER';
     const businessName = account?.tenant.business_name ?? 'Toko Anda';
 
-    // The receipt of a finished sale arrives in the redirect's flash, so the POS
-    // shows it once without keeping it in history.
+    // Receipts already shown or dismissed. A receipt is opened at most once per
+    // order, so closing it wins over a late flash carrying the same sale.
+    const shownReceipts = useRef(new Set<string>());
+    // The last receipt the cashier closed. A late or stale flash carrying that
+    // sale must never pop the receipt open again, so a new order owns the screen
+    // the moment the old one is dismissed.
+    const dismissedReceiptId = useRef<string | null>(null);
+    const receiptRef = useRef<ShownReceipt | null>(null);
+    // The last receipt shown on this screen, so "Lihat Struk" can hand it over
+    // once more without persisting the popup across a route change.
+    const lastReceiptRef = useRef<ShownReceipt | null>(null);
+
+    const showReceipt = useCallback((next: ShownReceipt) => {
+        receiptRef.current = next;
+        lastReceiptRef.current = next;
+        setReceipt(next);
+    }, []);
+
+    // Leaving /cashier drops the popup state with the component, so a return
+    // visit never inherits an open receipt.
+    useEffect(() => {
+        return () => {
+            receiptRef.current = null;
+            lastReceiptRef.current = null;
+            shownReceipts.current.clear();
+            dismissedReceiptId.current = null;
+        };
+    }, []);
+
+    function buildReceipt(payload: Receipt, nameById: Map<string, string>): ShownReceipt {
+        return {
+            order: payload.order,
+            lines: (payload.items ?? []).map((item) => ({
+                name: nameById.get(item.product_id) ?? 'Produk',
+                qty: item.quantity,
+                unitPrice: toNumber(item.unit_price_snapshot),
+            })),
+        };
+    }
+
+    // The receipt of a finished sale arrives in the page's one-time flash, so
+    // the POS shows it once without keeping it in history.
     useEffect(() => {
         const flash = page.flash?.receipt;
 
@@ -119,17 +165,31 @@ export default function Kasir({ products: productStock }: Props) {
         }
 
         const payload = flash as Receipt;
+
+        if (shownReceipts.current.has(payload.order.id) || dismissedReceiptId.current === payload.order.id) {
+            return;
+        }
+
+        shownReceipts.current.add(payload.order.id);
+
         const nameById = new Map(products.map((product) => [product.id, product.name]));
 
-        setReceipt({
-            order: payload.order,
-            lines: (payload.items ?? []).map((item) => ({
-                name: nameById.get(item.product_id) ?? 'Produk',
-                qty: item.quantity,
-                unitPrice: toNumber(item.unit_price_snapshot),
-            })),
-        });
-    }, [page.flash?.receipt, products]);
+        showReceipt(buildReceipt(payload, nameById));
+    }, [page.flash?.receipt, products, showReceipt]);
+
+    // "Lihat Struk" hands the last receipt over once more without touching the
+    // server, so the one-time flash stays one-time.
+    useEffect(() => {
+        if (reopenReceipt === 0) {
+            return;
+        }
+
+        const last = lastReceiptRef.current;
+
+        if (last !== null) {
+            showReceipt(last);
+        }
+    }, [reopenReceipt, showReceipt]);
 
     const visibleProducts = useMemo(() => {
         const term = query.toLowerCase().trim();
@@ -152,6 +212,11 @@ export default function Kasir({ products: productStock }: Props) {
 
     const subtotal = useMemo(() => lines.reduce((total, line) => total + line.product.price * line.qty, 0), [lines]);
     const isEmpty = lines.length === 0;
+    // The cart the server prices: only product ids and quantities, never a total.
+    const cartItems = useMemo(
+        () => lines.map((line) => ({ product_id: line.product.id, quantity: line.qty })),
+        [lines],
+    );
 
     const addToCart = useCallback((id: string) => {
         setQuantities((current) => ({ ...current, [id]: (current[id] ?? 0) + 1 }));
@@ -172,61 +237,79 @@ export default function Kasir({ products: productStock }: Props) {
         });
     }, []);
 
-    const closeReceipt = useCallback(() => setReceipt(null), []);
+    // Closing the receipt ends the sale on screen: the drawer, the error, and the
+    // processing flag reset so the cashier starts the next order at once, and the
+    // cart empties exactly once per receipt. The payment intent itself stays
+    // untouched in the database: a PAID sale is never cancelled or deleted here.
+    const closeReceipt = useCallback(() => {
+        const current = receiptRef.current;
 
-    useEffect(() => {
-        if (receipt === null) {
+        if (current === null) {
             return;
         }
 
-        function handleKeydown(event: KeyboardEvent) {
-            if (event.key === 'Escape') {
-                closeReceipt();
-            }
+        receiptRef.current = null;
+        dismissedReceiptId.current = current.order.id;
+        shownReceipts.current.add(current.order.id);
+        setReceipt(null);
+        setPaying(null);
+        setProcessing(false);
+        setError(null);
+        setQuantities({});
+    }, []);
+
+    // "Lihat Struk" is the only way back: it retires the receipt from the shown
+    // and dismissed sets so the local last receipt may be handed over again.
+    const reopenLastReceipt = useCallback(() => {
+        const orderID = lastReceiptRef.current?.order.id;
+
+        if (orderID === undefined) {
+            return;
         }
 
-        window.addEventListener('keydown', handleKeydown);
+        dismissedReceiptId.current = null;
+        shownReceipts.current.delete(orderID);
+        setPaying(null);
+        setReopenReceipt((count) => count + 1);
+    }, []);
 
-        return () => window.removeEventListener('keydown', handleKeydown);
-    }, [receipt, closeReceipt]);
+    // A QRIS dialog without a charge is a dead end: the cashier closes it and the
+    // cart comes back untouched.
+    const closeQris = useCallback(() => setPaying(null), []);
 
-    function checkout() {
+    // Manual settlement records the sale as a draft sold on cash terms and opens
+    // its charge; the receipt waits for that charge to settle.
+    function payManual() {
         if (isEmpty || processing) {
             return;
         }
 
         setProcessing(true);
+        setPaying('manual');
         setError(null);
-
-        const items = lines.map((line) => ({ product_id: line.product.id, quantity: line.qty }));
 
         router.post(
             '/cashier/orders',
             {
                 channel: serviceMeta[service].channel,
                 service_identifier: serviceMeta[service].reference,
-                items,
+                payment_method: 'CASH',
+                items: cartItems,
             },
             {
-                onSuccess: () => {
-                    setProcessing(false);
-                    setQuantities({});
-                },
+                onSuccess: () => setProcessing(false),
                 onError: (errors: Record<string, string>) => {
                     setProcessing(false);
+                    setPaying(null);
                     setError(Object.values(errors)[0] ?? 'Pesanan tidak dapat disimpan.');
                 },
             },
         );
     }
 
-    function printReceipt() {
-        window.print();
-    }
-
-    const receiptSubtotal = receipt ? toNumber(receipt.order.gross_amount) : 0;
-    const receiptTax = receipt ? toNumber(receipt.order.tax_amount) : 0;
-    const receiptTotal = receiptSubtotal + receiptTax;
+    // The QRIS dialog charges the cart on the server, so the page no longer posts
+    // the order itself: that would record the sale twice.
+    const qrisReady = paying === 'qris';
 
     return (
         <div className="flex h-screen overflow-hidden bg-surface text-on-surface font-body-md text-body-md antialiased selection:bg-primary-fixed selection:text-on-primary-fixed">
@@ -450,7 +533,7 @@ export default function Kasir({ products: productStock }: Props) {
                                 )}
                             </div>
                         </div>
-                        {/* Bottom Summary & Primary CTA */}
+                        {/* Bottom Summary & Payment Buttons */}
                         <div className="flex flex-col gap-4 pt-4">
                             <div className="bg-primary-fixed/40 border border-primary-fixed-dim rounded-xl p-4 flex flex-col gap-1">
                                 <div className="flex justify-between font-body-sm text-body-sm text-on-surface-variant tabular-nums">
@@ -477,108 +560,54 @@ export default function Kasir({ products: productStock }: Props) {
                                     {error}
                                 </div>
                             )}
-                            <button
-                                className="w-full py-3 px-4 rounded-lg bg-primary-container text-on-primary font-label-lg text-label-lg font-semibold hover:bg-primary transition-all duration-150 active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-primary-container"
-                                disabled={isEmpty || processing}
-                                type="button"
-                                onClick={() => checkout()}
-                            >
-                                <span className="material-symbols-outlined text-[20px]">receipt_long</span>
-                                {processing ? 'Memproses...' : 'Bayar & Cetak Struk'}
-                            </button>
+                            {/* Two settled side by side: a manual payment opens the receipt
+                                once it is taken, a QRIS payment opens the QR dialog. */}
+                            <div className="flex flex-row gap-3">
+                                <button
+                                    className="flex-1 py-3 px-4 rounded-lg bg-primary-container text-on-primary font-label-lg text-label-lg font-semibold hover:bg-primary transition-all duration-150 active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-primary-container"
+                                    disabled={isEmpty || processing}
+                                    type="button"
+                                    onClick={() => payManual()}
+                                >
+                                    <span className="material-symbols-outlined text-[20px]">print</span>
+                                    Cetak Struk
+                                </button>
+                                <button
+                                    className="flex-1 py-3 px-4 rounded-lg bg-secondary text-on-secondary font-label-lg text-label-lg font-semibold hover:bg-secondary/90 transition-all duration-150 active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-secondary"
+                                    disabled={isEmpty || processing}
+                                    type="button"
+                                    onClick={() => setPaying('qris')}
+                                >
+                                    <span className="material-symbols-outlined text-[20px]">qr_code_2</span>
+                                    Bayar QRIS
+                                </button>
+                            </div>
                         </div>
                     </aside>
                 </main>
             </div>
-            {/* Foreground Centered Modal Overlay */}
+            {/* The QRIS dialog charges the cart itself; the page only hosts it. */}
+            {qrisReady && (
+                <QrisPaymentDialog
+                    cart={cartItems}
+                    channel={serviceMeta[service].channel}
+                    initial={payment}
+                    onClose={closeQris}
+                    onReceiptClosed={reopenLastReceipt}
+                    reopenSignal={reopenReceipt}
+                    serviceIdentifier={serviceMeta[service].reference}
+                    total={subtotal}
+                />
+            )}
+            {/* The receipt only opens once the payment settled. */}
             {receipt && (
-                <div
-                    aria-modal="true"
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/25 backdrop-blur-[1px] p-4"
-                    role="dialog"
-                    onClick={closeReceipt}
-                >
-                    <div
-                        className="w-[360px] bg-surface-container-lowest rounded-xl border border-outline-variant shadow-2xl overflow-hidden flex flex-col"
-                        onClick={(event) => event.stopPropagation()}
-                    >
-                        {/* Modal Header */}
-                        <div className="px-6 py-4 border-b border-outline-variant flex items-center justify-between bg-surface-container-lowest">
-                            <h2 className="font-title-md text-title-md text-on-surface">
-                                Pratinjau Struk Thermal (58mm)
-                            </h2>
-                            <button
-                                aria-label="Tutup pratinjau struk"
-                                className="text-on-surface-variant hover:text-on-surface rounded-lg p-1 transition-colors"
-                                type="button"
-                                onClick={closeReceipt}
-                            >
-                                <span className="material-symbols-outlined text-[20px]">close</span>
-                            </button>
-                        </div>
-                        {/* Realistic Crisp Paper Receipt Preview */}
-                        <div className="p-6 bg-surface-container-low flex justify-center">
-                            <div className="receipt-print-area w-full bg-surface-container-lowest border border-outline-variant rounded-lg p-4 shadow-sm font-mono-receipt text-[12px] leading-relaxed text-on-surface">
-                                {/* Receipt Header */}
-                                <div className="text-center pb-2 border-b border-dashed border-outline-variant">
-                                    <p className="font-bold text-[13px] tracking-tight">{businessName.toUpperCase()}</p>
-                                    <p className="text-[11px] text-on-surface-variant mt-0.5">
-                                        No: {receipt.order.order_number} • {serviceMeta[service].reference} • Kasir:{' '}
-                                        {cashierName}
-                                    </p>
-                                </div>
-                                {/* Itemized Lines */}
-                                <div className="py-2 border-b border-dashed border-outline-variant space-y-1">
-                                    {receipt.lines.map((line) => (
-                                        <div className="flex justify-between tabular-nums" key={line.name}>
-                                            <span>
-                                                {line.qty}x {line.name}
-                                            </span>
-                                            <span>{(line.unitPrice * line.qty).toLocaleString('id-ID')}</span>
-                                        </div>
-                                    ))}
-                                </div>
-                                {/* Totals */}
-                                <div className="py-2 border-b border-dashed border-outline-variant space-y-1">
-                                    <div className="flex justify-between text-on-surface-variant tabular-nums">
-                                        <span>Subtotal</span>
-                                        <span>{receiptSubtotal.toLocaleString('id-ID')}</span>
-                                    </div>
-                                    <div className="flex justify-between text-on-surface-variant tabular-nums">
-                                        <span>PB1</span>
-                                        <span>{receiptTax.toLocaleString('id-ID')}</span>
-                                    </div>
-                                    <div className="flex justify-between font-bold text-[13px] pt-1 tabular-nums">
-                                        <span>TOTAL</span>
-                                        <span>{receiptTotal.toLocaleString('id-ID')}</span>
-                                    </div>
-                                </div>
-                                {/* Receipt Footer */}
-                                <div className="pt-2 text-center text-[11px] text-on-surface-variant">
-                                    <p>Terima Kasih • Powered by Larisa</p>
-                                </div>
-                            </div>
-                        </div>
-                        {/* Modal Footer */}
-                        <div className="px-6 py-4 border-t border-outline-variant bg-surface-container-lowest flex items-center justify-end gap-2">
-                            <button
-                                className="px-4 py-2 rounded-lg text-primary-container hover:bg-primary-fixed/40 font-label-lg text-label-lg font-medium transition-all"
-                                type="button"
-                                onClick={closeReceipt}
-                            >
-                                Tutup
-                            </button>
-                            <button
-                                className="px-4 py-2 rounded-lg bg-primary-container text-on-primary hover:bg-primary font-label-lg text-label-lg font-medium transition-all flex items-center gap-1.5"
-                                type="button"
-                                onClick={printReceipt}
-                            >
-                                <span className="material-symbols-outlined text-[18px]">print</span>
-                                Cetak Struk Sekarang
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                <ReceiptDialog
+                    businessName={businessName}
+                    cashierName={cashierName}
+                    onClose={closeReceipt}
+                    receipt={receipt}
+                    reference={serviceMeta[service].reference}
+                />
             )}
         </div>
     );

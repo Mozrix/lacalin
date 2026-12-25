@@ -21,6 +21,8 @@ import (
 	"app/handlers/opnames"
 	"app/handlers/orders"
 	"app/handlers/ordervoids"
+	"app/handlers/paymentconfigs"
+	"app/handlers/payments"
 	"app/handlers/pos"
 	"app/handlers/productrecipes"
 	"app/handlers/products"
@@ -29,6 +31,7 @@ import (
 	"app/handlers/restockrequests"
 	"app/handlers/restocks"
 	"app/handlers/settings"
+	"app/middleware/guard"
 	"app/models"
 )
 
@@ -47,15 +50,17 @@ func Web(route *routing.Router, cfg *config.Config) {
 	guest.Get("/login", authn.ShowLogin).
 		Name("login").
 		WithHead(head.Head{Title: "Masuk — Larisa (Laba Riil Usaha)", TitleTemplate: "%s"})
-	guest.Post("/login", authn.StoreLogin).Middleware(middleware.ThrottlePerMinute(10))
+	guest.Post("/login", authn.StoreLogin).
+		Middleware(guard.NoteRateLimited{}, middleware.ThrottlePerMinute(10))
 	guest.Get("/register", authn.ShowRegister).
 		WithHead(head.Head{Title: "Daftar Uji Coba Gratis 14 Hari — Larisa (Laba Riil Usaha)", TitleTemplate: "%s"})
-	guest.Post("/register", authn.StoreRegister).Middleware(middleware.ThrottlePerMinute(5))
+	guest.Post("/register", authn.StoreRegister).
+		Middleware(guard.NoteRateLimited{}, middleware.ThrottlePerMinute(5))
 
 	// A terminal proves the shop with its terminal token and the cashier with a
 	// six-digit PIN, then keeps the shift in the session.
 	route.Post("/pos/terminal/shift", authn.StoreShift).
-		Middleware(middleware.ThrottlePerMinute(10).WithBucket("cashier-pin"))
+		Middleware(guard.NoteRateLimited{}, middleware.ThrottlePerMinute(10).WithBucket("cashier-pin"))
 
 	// Everything below needs a signed-in user; WebTenant resolves that user's
 	// tenant so the page handlers and the RBAC gates read the same tenant.
@@ -98,7 +103,14 @@ func Web(route *routing.Router, cfg *config.Config) {
 	secured.Get("/pengaturan", settings.Page).
 		Middleware(owner, pro).
 		WithHead(head.Head{Title: "Larisa — Pengaturan Toko & Langganan", TitleTemplate: "%s"})
+	secured.Get("/langganan", settings.LanggananPage).
+		Middleware(owner).
+		WithHead(head.Head{Title: "Larisa — Langganan Larisa", TitleTemplate: "%s"})
 	secured.Put("/pengaturan", settings.UpdatePage).Middleware(owner, pro)
+	secured.Post("/pengaturan/qris", paymentconfigs.StoreQRISPage).Middleware(owner, pro)
+	secured.Put("/pengaturan/qris/auto-verify", paymentconfigs.AutoVerifyPage).Middleware(owner, pro)
+	secured.Post("/pengaturan/qris/rotate-token", paymentconfigs.RotateListenerTokenPage).Middleware(owner, pro)
+	secured.Post("/pengaturan/qris/auto-verify", paymentconfigs.UpdateAutoVerifyPage).Middleware(owner, pro)
 	secured.Get("/pengaturan/premium", settings.PremiumPage).
 		Middleware(owner, premium).
 		WithHead(head.Head{Title: "Larisa — Pairing HP Kasir & Auto Ojol", TitleTemplate: "%s"})
@@ -117,6 +129,15 @@ func Web(route *routing.Router, cfg *config.Config) {
 		Middleware(pos.ShiftLocked{}).
 		WithHead(head.Head{Title: "Larisa — Kasir POS", TitleTemplate: "%s"})
 	secured.Post("/cashier/orders", orders.StorePage).Middleware(pos.ShiftLocked{})
+
+	// QRIS at the counter lives on the session routes, not on the stateless API:
+	// the browser keeps its cookie and CSRF, and the amount is priced from the
+	// catalogue instead of being taken from the client.
+	secured.Get("/cashier/payments/qris", payments.CurrentStatus).Middleware(pos.ShiftLocked{})
+	secured.Post("/cashier/payments/qris", payments.OpenIntentPage).Middleware(pos.ShiftLocked{})
+	secured.Post("/cashier/payments/{id}/confirm", payments.ConfirmPage).Middleware(pos.ShiftLocked{})
+	secured.Post("/cashier/payments/{id}/cancel", payments.CancelPage).Middleware(pos.ShiftLocked{})
+
 	secured.Get("/cashier/lock", pos.Lock).
 		WithHead(head.Head{Title: "Larisa — Kunci Shift Kasir", TitleTemplate: "%s"})
 	secured.Post("/cashier/unlock", pos.Unlock)
@@ -145,6 +166,11 @@ func Web(route *routing.Router, cfg *config.Config) {
 	console.Get("/admin/tenants", admin.Tenants).
 		WithHead(head.Head{Title: "Larisa — Data UMKM & Paket", TitleTemplate: "%s"})
 	console.Patch("/admin/tenants/{id}/subscription", admin.UpdateSubscription)
+	console.Get("/admin/sessions", admin.SessionsPage).
+		WithHead(head.Head{Title: "Larisa — Sesi Aktif", TitleTemplate: "%s"})
+	console.Post("/admin/sessions/{id}/revoke", admin.RevokeSessionPage)
+	console.Get("/admin/security-logs", admin.SecurityLogsPage).
+		WithHead(head.Head{Title: "Larisa — Log Keamanan", TitleTemplate: "%s"})
 
 	route.Fallback(func(*web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)

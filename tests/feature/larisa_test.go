@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"fmt"
+	"net/http"
 	"testing"
 	"uuid"
 
@@ -280,7 +281,7 @@ func TestDerivedStockReflectsTheMostCriticalMaterial(t *testing.T) {
 		AssertJSONPath("0.available_stock", 50)
 }
 
-func TestCheckoutDeductsStockAndVoidRestoresIt(t *testing.T) {
+func TestCheckoutDeductsStockAndRefusesVoidOfPaidOrder(t *testing.T) {
 	client := tests.New(t)
 	session := register(t, client, "owner@example.com")
 
@@ -300,11 +301,12 @@ func TestCheckoutDeductsStockAndVoidRestoresIt(t *testing.T) {
 		t.Fatalf("expected 46 portions left, got %+v", checkout.Products)
 	}
 
+	// A settled sale is immutable: only a PENDING_PAYMENT draft may be voided.
 	client.WithToken(session.Token).PostJSON(fmt.Sprintf("/api/v1/orders/%s/voids", checkout.Order.ID), map[string]any{}).
-		AssertOK()
+		AssertStatus(http.StatusConflict)
 
-	if stock := materialStock(t, client, session.Token, material); !stock.Equal(numeric.MustParse("5000")) {
-		t.Fatalf("expected 5000 ml after void, got %s", stock)
+	if stock := materialStock(t, client, session.Token, material); !stock.Equal(numeric.MustParse("4600")) {
+		t.Fatalf("expected 4600 ml after a refused void, got %s", stock)
 	}
 }
 

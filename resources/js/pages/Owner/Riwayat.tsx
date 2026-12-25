@@ -74,6 +74,7 @@ const statusLabel: Record<string, string> = {
     COMPLETED: 'Selesai',
     CANCELLED: 'Dibatalkan',
     NEEDS_MAPPING: 'Perlu Mapping',
+    PENDING_PAYMENT: 'Menunggu Pembayaran',
 };
 
 const Riwayat: ResolvedComponent = ({ orders, filters }: Props) => {
@@ -118,6 +119,8 @@ const Riwayat: ResolvedComponent = ({ orders, filters }: Props) => {
             {},
             {
                 preserveScroll: true,
+                onError: (errors: Record<string, string>) =>
+                    setToast(Object.values(errors)[0] ?? 'Pesanan ini tidak dapat dibatalkan.'),
                 onFinish: () => setVoiding(null),
             },
         );
@@ -365,7 +368,7 @@ const Riwayat: ResolvedComponent = ({ orders, filters }: Props) => {
                                                 </span>
                                                 Cetak Struk
                                             </button>
-                                            {order.status === 'COMPLETED' && (
+                                            {order.status === 'PENDING_PAYMENT' && (
                                                 <button
                                                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-error-container text-on-error-container font-label-md text-label-md hover:bg-error/20 active:scale-95 transition-all disabled:opacity-60"
                                                     type="button"

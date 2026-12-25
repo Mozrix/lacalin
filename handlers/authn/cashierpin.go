@@ -40,13 +40,15 @@ func CashierPIN(r *web.Request) *web.Response {
 
 	cashier, err := actions.AuthenticateCashierPIN(r, tenant.ID, form.CashierID, form.PIN)
 	if err != nil {
+		notePINRejected(r, err)
+
 		return web.Fail(err)
 	}
 	if suspended(&tenant, &cashier) {
 		return api.Forbidden(suspendedMessage)
 	}
 
-	signed, err := IssueFor(r, &cashier, &tenant, "", cashierSessionTTL)
+	signed, err := sessionToken(r, &cashier, &tenant, cashierSessionTTL)
 	if err != nil {
 		return web.Fail(err)
 	}

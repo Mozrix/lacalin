@@ -26,7 +26,9 @@ type Item struct {
 	Quantity  int       `json:"quantity"`
 }
 
-type StoreOrder struct {
+// OrderForm is the counter cart: the API's checkout request, and the record the
+// POS manual-payment route reads.
+type OrderForm struct {
 	Channel           models.Channel                             `json:"channel"`
 	ServiceIdentifier *string                                    `json:"service_identifier"`
 	ExternalOrderID   *string                                    `json:"external_order_id"`
@@ -36,7 +38,7 @@ type StoreOrder struct {
 	Items             []Item                                     `json:"items"`
 }
 
-func (f *StoreOrder) Rules() validation.Rules {
+func (f *OrderForm) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Channel, rule.Required, rule.In(
 			models.ChannelDineIn, models.ChannelTakeaway,
@@ -47,6 +49,48 @@ func (f *StoreOrder) Rules() validation.Rules {
 			models.PaymentTransfer, models.PaymentOther,
 		)),
 		rule.Field(&f.CashReceived, rule.Min(0)),
+	)
+}
+
+// StoreOrder is the API checkout request; the embedded field keeps the
+// "StoreOrder" name the request readers use.
+type StoreOrder struct {
+	OrderForm
+}
+
+func (f *StoreOrder) Rules() validation.Rules {
+	return f.OrderForm.Rules()
+}
+
+// APIForm is the counter cart as the HTTP API answers it, with the field name
+// the API's readers expect.
+type APIForm struct {
+	OrderForm
+}
+
+func (f *APIForm) Rules() validation.Rules {
+	return f.OrderForm.Rules()
+}
+
+// RecordOrder is the counter request on the session route, whose sale waits for
+// a payment before it counts.
+type RecordOrder struct {
+	OrderForm
+}
+
+func (f *RecordOrder) Rules() validation.Rules {
+	form := &f.OrderForm
+
+	return validation.For(form,
+		rule.Field(&form.Channel, rule.Required, rule.In(
+			models.ChannelDineIn, models.ChannelTakeaway,
+			models.ChannelGoFood, models.ChannelGrabFood, models.ChannelShopeeFood,
+		)),
+		rule.Field(&form.PaymentMethod, rule.In(
+			models.PaymentCash, models.PaymentQRIS, models.PaymentDebit,
+			models.PaymentTransfer, models.PaymentOther,
+		)),
+		rule.Field(&form.CashReceived, rule.Min(0)),
 	)
 }
 
@@ -95,7 +139,12 @@ func Show(r *web.Request) *web.Response {
 
 // Store runs the atomic checkout and returns the refreshed product stock cards.
 func Store(r *web.Request) *web.Response {
-	tenant, result, guard := checkout(r)
+	form, err := r.Validate[StoreOrder]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	tenant, result, guard := checkout(r, form, false)
 	if guard != nil {
 		return guard
 	}
@@ -112,18 +161,23 @@ func Store(r *web.Request) *web.Response {
 	})
 }
 
-// StorePage runs the POS checkout and flashes the receipt for the POS page to
-// show once the redirect lands.
+// StorePage records the counter sale that waits for a manual payment: the order
+// is written as a PENDING_PAYMENT draft and its charge is opened for the cart
+// total, so the receipt only arrives once that payment settles.
 func StorePage(r *web.Request) *web.Response {
-	_, result, guard := checkout(r)
+	form, err := r.Validate[RecordOrder]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	tenant, result, guard := checkout(r, StoreOrder{OrderForm: form.OrderForm}, true)
 	if guard != nil {
 		return guard
 	}
 
-	inertia.Flash(r, "receipt", map[string]any{
-		"order": result.Order,
-		"items": result.Items,
-	})
+	if _, err := actions.OpenIntentForOrder(r, tenant.ID, result.Order.ID, draftTotal(result.Order)); err != nil {
+		return web.Fail(err)
+	}
 
 	return web.Redirect("/cashier")
 }
@@ -148,14 +202,14 @@ func Page(r *web.Request) *web.Response {
 	})
 }
 
-func checkout(r *web.Request) (models.Tenant, actions.CheckoutResult, *web.Response) {
+// checkout reads the cart a validated counter form carries, either as a finished
+// sale or, with awaitPayment, as a draft that waits for its charge to settle.
+func checkout(r *web.Request, form StoreOrder, awaitPayment bool) (models.Tenant, actions.CheckoutResult, *web.Response) {
+	cart := &form.OrderForm
+
 	tenant := authn.CurrentTenant(r)
 
-	form, err := r.Validate[StoreOrder]()
-	if err != nil {
-		return models.Tenant{}, actions.CheckoutResult{}, web.Fail(err)
-	}
-	if guard := validateCart(form); guard != nil {
+	if guard := validateCart(cart); guard != nil {
 		return models.Tenant{}, actions.CheckoutResult{}, guard
 	}
 
@@ -163,26 +217,32 @@ func checkout(r *web.Request) (models.Tenant, actions.CheckoutResult, *web.Respo
 	if user := models.CurrentUser(r); user != nil {
 		cashierID = &user.ID
 		if user.Role == models.RoleCashier {
-			form.PromoSubsidy = numeric.FromInt(0)
-			form.ExternalOrderID = nil
+			cart.PromoSubsidy = numeric.FromInt(0)
+			cart.ExternalOrderID = nil
 		}
 	}
 
 	result, err := actions.Checkout(r, tenant, actions.CheckoutInput{
 		CashierID:         cashierID,
-		Channel:           form.Channel,
-		ServiceIdentifier: form.ServiceIdentifier,
-		ExternalOrderID:   form.ExternalOrderID,
-		PromoSubsidy:      form.PromoSubsidy,
-		PaymentMethod:     paymentMethod(form),
-		CashReceived:      cashReceived(form),
-		Lines:             checkoutLines(form.Items),
+		Channel:           cart.Channel,
+		ServiceIdentifier: cart.ServiceIdentifier,
+		ExternalOrderID:   cart.ExternalOrderID,
+		PromoSubsidy:      cart.PromoSubsidy,
+		PaymentMethod:     paymentMethod(cart),
+		CashReceived:      cashReceived(cart),
+		Lines:             checkoutLines(cart.Items),
+		AwaitPayment:      awaitPayment,
 	})
 	if err != nil {
 		return models.Tenant{}, actions.CheckoutResult{}, web.Fail(err)
 	}
 
 	return *tenant, result, nil
+}
+
+// draftTotal is what the buyer owes on a draft order: the cart plus its tax.
+func draftTotal(order models.Order) numeric.Decimal {
+	return order.GrossAmount.Add(order.TaxAmount)
 }
 
 // isCashier reports whether the caller holds the counter role, so read handlers
@@ -223,7 +283,7 @@ func checkoutLines(items []Item) []actions.Line {
 
 // paymentMethod reads the settlement method the cart sent, leaving it empty so
 // the checkout defaults it by channel.
-func paymentMethod(form StoreOrder) models.PaymentMethod {
+func paymentMethod(form *OrderForm) models.PaymentMethod {
 	if value, ok := form.PaymentMethod.Get(); ok {
 		return value
 	}
@@ -231,7 +291,7 @@ func paymentMethod(form StoreOrder) models.PaymentMethod {
 	return ""
 }
 
-func cashReceived(form StoreOrder) *numeric.Decimal {
+func cashReceived(form *OrderForm) *numeric.Decimal {
 	if value, ok := form.CashReceived.Get(); ok {
 		return &value
 	}
@@ -239,7 +299,7 @@ func cashReceived(form StoreOrder) *numeric.Decimal {
 	return nil
 }
 
-func validateCart(form StoreOrder) *web.Response {
+func validateCart(form *OrderForm) *web.Response {
 	var invalid validation.Errors
 
 	if len(form.Items) == 0 {

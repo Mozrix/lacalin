@@ -7,13 +7,18 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"app/handlers/admin"
 	"app/handlers/authn"
+	"app/handlers/billing"
 	"app/handlers/cashiers"
 	"app/handlers/cashiertokens"
 	"app/handlers/devicepairings"
 	"app/handlers/opnames"
 	"app/handlers/orders"
 	"app/handlers/ordervoids"
+	"app/handlers/paymentconfigs"
+	"app/handlers/paymentlisteners"
+	"app/handlers/payments"
 	"app/handlers/productrecipes"
 	"app/handlers/products"
 	"app/handlers/rawmaterials"
@@ -21,6 +26,7 @@ import (
 	"app/handlers/restocks"
 	"app/handlers/settings"
 	"app/handlers/terminalinfo"
+	"app/middleware/guard"
 	"app/models"
 )
 
@@ -36,10 +42,12 @@ func API(route *routing.Router, cfg *config.Config) {
 	api := route.Prefix("/v1")
 
 	auth := api.Prefix("/auth")
-	auth.Post("/register", authn.Store).Middleware(middleware.ThrottlePerMinute(5))
-	auth.Post("/login", authn.Login).Middleware(middleware.ThrottlePerMinute(10))
+	auth.Post("/register", authn.Store).
+		Middleware(guard.NoteRateLimited{}, middleware.ThrottlePerMinute(5))
+	auth.Post("/login", authn.Login).
+		Middleware(guard.NoteRateLimited{}, middleware.ThrottlePerMinute(10))
 	auth.Post("/cashier-pin", authn.CashierPIN).
-		Middleware(middleware.ThrottlePerMinute(10).WithBucket("cashier-pin"))
+		Middleware(guard.NoteRateLimited{}, middleware.ThrottlePerMinute(10).WithBucket("cashier-pin"))
 
 	// The POS terminal resolves its shop and cashier list from the owner-issued
 	// terminal token before any user has signed in.
@@ -56,6 +64,26 @@ func API(route *routing.Router, cfg *config.Config) {
 	secured.Get("/orders/{order}", orders.Show)
 	secured.Post("/orders", orders.Store)
 	secured.Post("/orders/{order}/voids", ordervoids.Store).Middleware(owner, pro)
+
+	// QRIS payments at the counter: open a charge, read its status, and settle
+	// it by hand when the listener misses the transfer.
+	secured.Get("/pos/payments/qris", payments.Current)
+	secured.Post("/pos/payments/qris", payments.StoreQRIS)
+	secured.Post("/pos/payments/{id}/confirm", payments.Confirm)
+
+	// The owner's Android notification listener posts what it saw here, signed
+	// by the listener token whose hash the shop stored.
+	api.Post("/webhooks/payment-listener", paymentlisteners.Store)
+
+	// Owner settings: the shop's static QRIS sticker and its listener token.
+	secured.Get("/owner/payment-config/qris", paymentconfigs.Show).Middleware(owner)
+	secured.Post("/owner/payment-config/qris", paymentconfigs.StoreQRIS).Middleware(owner)
+	secured.Put("/owner/payment-config/qris", paymentconfigs.AutoVerify).Middleware(owner)
+
+	// Larisa subscription billing, paid with a QRIS invoice carrying a unique
+	// three-digit code.
+	secured.Get("/owner/billing/subscribe", billing.Show).Middleware(owner)
+	secured.Post("/owner/billing/subscribe", billing.Subscribe).Middleware(owner)
 
 	// Back-office (owner on Pro or Premium).
 	secured.Post("/products", products.Store).Middleware(owner, pro)
@@ -88,6 +116,14 @@ func API(route *routing.Router, cfg *config.Config) {
 	devices.Get("/device-pairings", devicepairings.Index)
 	devices.Post("/device-pairings", devicepairings.Store)
 	devices.Delete("/device-pairings/{id}", devicepairings.Destroy)
+
+	// The super admin console's JSON surface: active sessions with Force Logout
+	// and the security audit trail. The role gate refuses every other caller
+	// before the handler runs.
+	console := secured.Middleware(authn.Role{Name: models.RoleSuperAdmin})
+	console.Get("/admin/sessions", admin.Sessions)
+	console.Post("/admin/sessions/{id}/revoke", admin.RevokeSession)
+	console.Get("/admin/security-logs", admin.SecurityLogs)
 }
 
 func version(*web.Request) *web.Response {

@@ -44,6 +44,9 @@ const (
 	StatusCompleted    OrderStatus = "COMPLETED"
 	StatusCancelled    OrderStatus = "CANCELLED"
 	StatusNeedsMapping OrderStatus = "NEEDS_MAPPING"
+	// StatusPendingPayment is a draft order waiting for its QRIS charge to be
+	// paid. It carries no stock deduction and no revenue until it settles.
+	StatusPendingPayment OrderStatus = "PENDING_PAYMENT"
 )
 
 type Order struct {

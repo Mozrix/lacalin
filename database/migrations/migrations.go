@@ -24,4 +24,11 @@ var All = []db.Migration{
 	{Name: "0001_01_01_000160_add_payment_method_to_orders", Run: addPaymentMethodToOrders},
 	{Name: "0001_01_01_000170_add_remember_token_to_users", Run: addRememberTokenToUsers},
 	{Name: "0001_01_01_000180_add_is_active_to_tenants", Run: addIsActiveToTenants},
+	{Name: "0001_01_01_000190_create_tenant_payment_configs_table", Run: createTenantPaymentConfigsTable},
+	{Name: "0001_01_01_000200_create_payment_intents_table", Run: createPaymentIntentsTable},
+	{Name: "0001_01_01_000210_create_payment_notifications_table", Run: createPaymentNotificationsTable},
+	{Name: "0001_01_01_000220_create_user_sessions_table", Run: createUserSessionsTable},
+	{Name: "0001_01_01_000230_create_security_logs_table", Run: createSecurityLogsTable},
+	{Name: "0001_01_01_000240_add_pending_payment_order_status", Run: addPendingPaymentOrderStatus},
+	{Name: "0001_01_01_000250_add_unique_active_intent_amount", Run: addUniqueActiveIntentAmount},
 }

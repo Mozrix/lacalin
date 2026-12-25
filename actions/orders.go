@@ -34,6 +34,10 @@ type CheckoutInput struct {
 	PaymentMethod     models.PaymentMethod
 	CashReceived      *numeric.Decimal
 	Lines             []Line
+	// AwaitPayment writes the order as a PENDING_PAYMENT draft instead of a
+	// completed sale: no stock moves and no revenue is booked until its charge
+	// settles, so the counter only prints after the money arrives.
+	AwaitPayment bool
 }
 
 // CheckoutResult carries the committed order and its item snapshots.
@@ -42,9 +46,154 @@ type CheckoutResult struct {
 	Items []models.OrderItem
 }
 
+// DraftOrder is the order a QRIS counter charge is raised against: the cart is
+// priced from the database, written as PENDING_PAYMENT, and left for the charge
+// to settle. No stock moves until the money arrives.
+type DraftOrder struct {
+	Order     models.Order
+	Items     []models.OrderItem
+	BaseTotal numeric.Decimal
+}
+
+// OpenDraftOrder prices a cart from the database and writes it as a draft order.
+// The caller's own amount is never trusted: every line is looked up in the
+// tenant's catalogue, so a tampered total cannot open a cheaper QR.
+func OpenDraftOrder(ctx context.Context, tenant *models.Tenant, input CheckoutInput) (DraftOrder, error) {
+	if len(input.Lines) == 0 {
+		return DraftOrder{}, EmptyCartError{}
+	}
+
+	byProduct, err := loadProducts(ctx, tenant.ID, input.Lines)
+	if err != nil {
+		return DraftOrder{}, err
+	}
+
+	gross := grossAmount(byProduct, input.Lines)
+	tax := percentOf(gross, tenant.PB1TaxPct)
+	commission := percentOf(gross, tenant.CommissionFor(input.Channel))
+	subsidy := clampSubsidy(input.PromoSubsidy, gross)
+
+	var draft DraftOrder
+
+	err = db.Transaction(ctx, func(ctx context.Context) error {
+		order := models.Order{
+			TenantID:           tenant.ID,
+			CashierID:          input.CashierID,
+			OrderNumber:        orderNumber(input.Channel, date.Now(ctx)),
+			Channel:            input.Channel,
+			ExternalOrderID:    input.ExternalOrderID,
+			ServiceIdentifier:  input.ServiceIdentifier,
+			Status:             models.StatusPendingPayment,
+			GrossAmount:        gross,
+			TaxAmount:          tax,
+			PlatformCommission: commission,
+			PromoSubsidy:       subsidy,
+			NetPayout:          gross.Sub(commission).Sub(subsidy),
+			PaymentMethod:      models.PaymentQRIS,
+		}
+		if err := model.Create(ctx, &order); err != nil {
+			return err
+		}
+
+		items, err := createItems(ctx, order.ID, byProduct, input.Lines)
+		if err != nil {
+			return err
+		}
+
+		draft = DraftOrder{Order: order, Items: items, BaseTotal: gross.Add(tax)}
+
+		return nil
+	})
+	if err != nil {
+		return DraftOrder{}, err
+	}
+
+	return draft, nil
+}
+
+// EmptyCartError reports a charge opened without a single line.
+type EmptyCartError struct{}
+
+func (EmptyCartError) Error() string {
+	return "Keranjang tidak boleh kosong."
+}
+
+func (EmptyCartError) StatusCode() int {
+	return http.StatusUnprocessableEntity
+}
+
+// SettleOrder flips a draft order to COMPLETED and cuts its stock. It runs inside
+// the caller's transaction, after the charge's PENDING guard already passed, so a
+// webhook racing a manual confirm can only ever settle once. Materials are locked
+// in ascending id order and scoped to the tenant.
+//
+// A webhook settlement never fails on a dry shelf: the money already arrived, so
+// the order still completes and the shortage is reported to the caller instead.
+func SettleOrder(ctx context.Context, tenantID, orderID uuid.UUID, allowShort bool) (bool, error) {
+	result, err := db.Exec(ctx,
+		"update orders set status = ? where id = ? and tenant_id = ? and status = ?",
+		models.StatusCompleted, orderID, tenantID, models.StatusPendingPayment,
+	)
+	if err != nil {
+		return false, fmt.Errorf("settle order: %w", err)
+	}
+
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("settle order rows: %w", err)
+	}
+	if affected == 0 {
+		return false, ErrDraftOrderMissing{}
+	}
+
+	required, err := orderMaterials(ctx, tenantID, orderID)
+	if err != nil {
+		return false, err
+	}
+
+	short, err := deductStock(ctx, tenantID, orderID, required, allowShort)
+	if err != nil {
+		return false, err
+	}
+
+	return short, nil
+}
+
+// ErrDraftOrderMissing reports a charge whose draft order was already settled or
+// is no longer waiting for payment.
+type ErrDraftOrderMissing struct{}
+
+func (ErrDraftOrderMissing) Error() string {
+	return "Pesanan untuk tagihan ini sudah tidak menunggu pembayaran."
+}
+
+func (ErrDraftOrderMissing) StatusCode() int {
+	return http.StatusConflict
+}
+
+// orderMaterials sums the recipe requirement of every line on the order, so the
+// deduction is recomputed from what was actually sold.
+func orderMaterials(ctx context.Context, tenantID, orderID uuid.UUID) (map[uuid.UUID]numeric.Decimal, error) {
+	items, err := db.Select[models.OrderItem](ctx,
+		"select * from order_items where order_id = ?", orderID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("settle order: read items: %w", err)
+	}
+
+	lines := make([]Line, 0, len(items))
+	for _, item := range items {
+		lines = append(lines, Line{ProductID: item.ProductID, Quantity: item.Quantity})
+	}
+
+	return requiredMaterials(ctx, lines)
+}
+
 // Checkout writes one order atomically: it locks every affected raw material in
 // ascending id order, rejects the cart when any combined requirement exceeds
-// stock, then deducts stock and records the sale in the ledger.
+// stock, then deducts stock and records the sale in the ledger. With
+// AwaitPayment the sale is written as a PENDING_PAYMENT draft instead and its
+// stock is left for the settling charge to cut.
 func Checkout(ctx context.Context, tenant *models.Tenant, input CheckoutInput) (CheckoutResult, error) {
 	if existing, found, err := findExternalOrder(ctx, tenant.ID, input); err != nil {
 		return CheckoutResult{}, err
@@ -57,15 +206,23 @@ func Checkout(ctx context.Context, tenant *models.Tenant, input CheckoutInput) (
 		return CheckoutResult{}, err
 	}
 
-	required, err := requiredMaterials(ctx, input.Lines)
-	if err != nil {
-		return CheckoutResult{}, err
+	var required map[uuid.UUID]numeric.Decimal
+	if !input.AwaitPayment {
+		required, err = requiredMaterials(ctx, input.Lines)
+		if err != nil {
+			return CheckoutResult{}, err
+		}
 	}
 
 	gross := grossAmount(byProduct, input.Lines)
 	tax := percentOf(gross, tenant.PB1TaxPct)
 	commission := percentOf(gross, tenant.CommissionFor(input.Channel))
 	subsidy := clampSubsidy(input.PromoSubsidy, gross)
+
+	status := models.StatusCompleted
+	if input.AwaitPayment {
+		status = models.StatusPendingPayment
+	}
 
 	var result CheckoutResult
 
@@ -77,7 +234,7 @@ func Checkout(ctx context.Context, tenant *models.Tenant, input CheckoutInput) (
 			Channel:            input.Channel,
 			ExternalOrderID:    input.ExternalOrderID,
 			ServiceIdentifier:  input.ServiceIdentifier,
-			Status:             models.StatusCompleted,
+			Status:             status,
 			GrossAmount:        gross,
 			TaxAmount:          tax,
 			PlatformCommission: commission,
@@ -90,8 +247,10 @@ func Checkout(ctx context.Context, tenant *models.Tenant, input CheckoutInput) (
 			return err
 		}
 
-		if err := deductStock(ctx, tenant.ID, order.ID, required); err != nil {
-			return err
+		if !input.AwaitPayment {
+			if _, err := deductStock(ctx, tenant.ID, order.ID, required, false); err != nil {
+				return err
+			}
 		}
 
 		items, err := createItems(ctx, order.ID, byProduct, input.Lines)
@@ -119,7 +278,10 @@ func Checkout(ctx context.Context, tenant *models.Tenant, input CheckoutInput) (
 	return result, nil
 }
 
-// Void cancels a completed order and returns every deducted material to stock.
+// Void cancels an unpaid draft order. A paid sale is immutable: only a
+// PENDING_PAYMENT draft may be cancelled, and cancelling it retires its open
+// charge so the unique code slot is free for the next order. Anything else is
+// refused before a single row changes.
 func Void(ctx context.Context, tenantID, orderID uuid.UUID) (models.Order, error) {
 	var order models.Order
 
@@ -134,18 +296,33 @@ func Void(ctx context.Context, tenantID, orderID uuid.UUID) (models.Order, error
 		if locked.Status == models.StatusCancelled {
 			return AlreadyVoidedError{}
 		}
+		if locked.Status != models.StatusPendingPayment {
+			return OrderNotCancellableError{Status: locked.Status}
+		}
 
-		restore, err := restoredMaterials(ctx, locked.ID)
+		result, err := db.Exec(ctx,
+			"update orders set status = ? where id = ? and tenant_id = ? and status = ?",
+			models.StatusCancelled, locked.ID, tenantID, models.StatusPendingPayment,
+		)
 		if err != nil {
 			return err
 		}
-
-		if _, err := db.Exec(ctx, "update orders set status = ? where id = ?", models.StatusCancelled, locked.ID); err != nil {
+		affected, err := result.RowsAffected()
+		if err != nil {
 			return err
 		}
+		if affected == 0 {
+			return OrderNotCancellableError{Status: locked.Status}
+		}
 
-		if err := creditStock(ctx, tenantID, locked.ID, restore); err != nil {
-			return err
+		// The draft's charge retires with it, and its expiry is pulled past the
+		// grace window so the unique code slot is free for the next charge.
+		expiredAt := date.Now(ctx).Add(-uniqueCodeGrace - time.Second)
+		if _, err := db.Exec(ctx,
+			"update payment_intents set status = ?, expires_at = ? where order_id = ? and tenant_id = ? and type = ? and status = ?",
+			models.IntentExpired, expiredAt, locked.ID, tenantID, models.IntentPOS, models.IntentPending,
+		); err != nil {
+			return fmt.Errorf("void order: retire charge: %w", err)
 		}
 
 		locked.Status = models.StatusCancelled
@@ -155,6 +332,20 @@ func Void(ctx context.Context, tenantID, orderID uuid.UUID) (models.Order, error
 	})
 
 	return order, err
+}
+
+// OrderNotCancellableError reports a void of an order that already left the
+// draft state: a paid sale is immutable and never returns its stock.
+type OrderNotCancellableError struct {
+	Status models.OrderStatus
+}
+
+func (OrderNotCancellableError) Error() string {
+	return "Pesanan hanya dapat dibatalkan saat menunggu pembayaran."
+}
+
+func (OrderNotCancellableError) StatusCode() int {
+	return http.StatusConflict
 }
 
 // InsufficientStockError reports every material a cart overreaches.
@@ -244,9 +435,16 @@ func requiredMaterials(ctx context.Context, lines []Line) (map[uuid.UUID]numeric
 	return required, nil
 }
 
-func deductStock(ctx context.Context, tenantID, orderID uuid.UUID, required map[uuid.UUID]numeric.Decimal) error {
+// deductStock cuts the required materials and records the sale movement. It locks
+// every material in ascending id order inside the caller's transaction.
+//
+// With allowShort false a dry shelf aborts the whole checkout. With allowShort
+// true — the QRIS settlement path, where the money has already arrived — the
+// shortage is reported and stock is clamped at zero instead of rolling the sale
+// back.
+func deductStock(ctx context.Context, tenantID, orderID uuid.UUID, required map[uuid.UUID]numeric.Decimal, allowShort bool) (bool, error) {
 	if len(required) == 0 {
-		return nil
+		return false, nil
 	}
 
 	ids := sortedMaterialIDs(required)
@@ -256,7 +454,7 @@ func deductStock(ctx context.Context, tenantID, orderID uuid.UUID, required map[
 		tenantID, db.In(ids),
 	)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	byID := map[uuid.UUID]models.RawMaterial{}
@@ -268,7 +466,7 @@ func deductStock(ctx context.Context, tenantID, orderID uuid.UUID, required map[
 	for _, id := range ids {
 		material, ok := byID[id]
 		if !ok {
-			return fmt.Errorf("checkout: raw material %s not found for tenant", id)
+			return false, fmt.Errorf("checkout: raw material %s not found for tenant", id)
 		}
 		if required[id].Cmp(material.CurrentStock) > 0 {
 			shortages = append(shortages, Shortage{
@@ -278,97 +476,28 @@ func deductStock(ctx context.Context, tenantID, orderID uuid.UUID, required map[
 			})
 		}
 	}
-	if len(shortages) > 0 {
-		return InsufficientStockError{Shortages: shortages}
+	if len(shortages) > 0 && !allowShort {
+		return false, InsufficientStockError{Shortages: shortages}
 	}
 
 	now := date.Now(ctx)
 	for _, id := range ids {
 		balance := byID[id].CurrentStock.Sub(required[id])
-		if _, err := db.Exec(ctx, "update raw_materials set current_stock = ?, updated_at = ? where id = ?", balance, now, id); err != nil {
-			return err
+		if balance.Sign() < 0 {
+			balance = numeric.FromInt(0)
+		}
+		if _, err := db.Exec(ctx,
+			"update raw_materials set current_stock = ?, updated_at = ? where id = ? and tenant_id = ?",
+			balance, now, id, tenantID,
+		); err != nil {
+			return false, err
 		}
 		if err := RecordMovement(ctx, tenantID, id, models.MovementOrderSale, orderID, required[id].Neg(), balance, nil); err != nil {
-			return err
+			return false, err
 		}
 	}
 
-	return nil
-}
-
-func restoredMaterials(ctx context.Context, orderID uuid.UUID) (map[uuid.UUID]numeric.Decimal, error) {
-	items, err := db.Select[models.OrderItem](ctx, "select * from order_items where order_id = ?", orderID)
-	if err != nil {
-		return nil, err
-	}
-	if len(items) == 0 {
-		return nil, nil
-	}
-
-	productIDs := make([]uuid.UUID, 0, len(items))
-	quantities := map[uuid.UUID]int{}
-	for _, item := range items {
-		productIDs = append(productIDs, item.ProductID)
-		quantities[item.ProductID] += item.Quantity
-	}
-
-	recipes, err := db.Select[models.ProductRecipe](ctx,
-		"select product_id, raw_material_id, quantity_required from product_recipes where product_id in (?)",
-		db.In(productIDs),
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	restore := map[uuid.UUID]numeric.Decimal{}
-	for _, recipe := range recipes {
-		quantity := quantities[recipe.ProductID]
-		if quantity == 0 {
-			continue
-		}
-		back := recipe.QuantityRequired.Mul(numeric.FromInt(int64(quantity)))
-		restore[recipe.RawMaterialID] = restore[recipe.RawMaterialID].Add(back)
-	}
-
-	return restore, nil
-}
-
-func creditStock(ctx context.Context, tenantID, orderID uuid.UUID, restore map[uuid.UUID]numeric.Decimal) error {
-	if len(restore) == 0 {
-		return nil
-	}
-
-	ids := sortedMaterialIDs(restore)
-
-	locked, err := db.Select[models.RawMaterial](ctx,
-		"select * from raw_materials where tenant_id = ? and id in (?) order by id asc for update",
-		tenantID, db.In(ids),
-	)
-	if err != nil {
-		return err
-	}
-
-	byID := map[uuid.UUID]models.RawMaterial{}
-	for _, material := range locked {
-		byID[material.ID] = material
-	}
-
-	now := date.Now(ctx)
-	for _, id := range ids {
-		material, ok := byID[id]
-		if !ok {
-			return fmt.Errorf("void: raw material %s not found for tenant", id)
-		}
-		balance := material.CurrentStock.Add(restore[id])
-		if _, err := db.Exec(ctx, "update raw_materials set current_stock = ?, updated_at = ? where id = ?", balance, now, id); err != nil {
-			return err
-		}
-		if err := RecordMovement(ctx, tenantID, id, models.MovementOrderVoid, orderID, restore[id], balance, nil); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return len(shortages) > 0, nil
 }
 
 func createItems(ctx context.Context, orderID uuid.UUID, byProduct map[uuid.UUID]models.Product, lines []Line) ([]models.OrderItem, error) {

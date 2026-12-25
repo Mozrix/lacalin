@@ -273,6 +273,56 @@ export type PairingToken = {
     token: string;
 };
 
+// QRIS payment types. The listener token is only ever sent to the browser once,
+// right after it is minted, so the settings page must show it immediately.
+export type PaymentIntentStatus = 'PENDING' | 'PAID' | 'EXPIRED';
+
+export type PaymentIntentType = 'POS' | 'SUBSCRIPTION';
+
+export type PaymentIntent = {
+    id: string;
+    tenant_id: string | null;
+    type: PaymentIntentType;
+    base_amount: string;
+    unique_code: number;
+    final_amount: string;
+    dynamic_qris_string: string | null;
+    status: PaymentIntentStatus;
+    verified_by: 'WEBHOOK' | 'MANUAL' | null;
+    expires_at: string;
+    paid_at: string | null;
+    created_at: string;
+};
+
+export type POSPaymentStatus = {
+    intent: PaymentIntent | null;
+    static_qris_string: string | null;
+    merchant_name: string | null;
+    auto_verify: boolean;
+    configured: boolean;
+    receipt: { order: Order; items: OrderItem[] } | null;
+    // order is the draft behind a still pending charge, so the panel can show
+    // what the buyer is paying for without a second request.
+    order: Order | null;
+};
+
+export type QRISPaymentConfig = {
+    configured: boolean;
+    merchant_name?: string | null;
+    has_listener: boolean;
+    is_auto_verify_enabled: boolean;
+    updated_at?: string;
+    listener_token?: string;
+};
+
+export type BillingInvoice = {
+    intent: PaymentIntent;
+    plan: SubscriptionTier;
+    price: string;
+    merchant: string;
+    dynamic_qris: string;
+};
+
 // Flash is what a redirect may carry; Inertia types its values as unknown, so
 // each page narrows the field it reads.
 export type Flash = {
@@ -281,6 +331,7 @@ export type Flash = {
     receipt?: unknown;
     terminal_token?: unknown;
     pairing_token?: unknown;
+    listener_token?: unknown;
 };
 
 // Super admin console types. Tenant payloads deliberately carry no hashes or
@@ -330,3 +381,66 @@ export interface AdminDashboard {
     monthly_growth: MonthlyGrowth[];
     recent_tenants: AdminTenant[];
 }
+
+// AdminSession is one recorded sign-in as the console lists it. The default list
+// holds only the sessions that still work: revoked_at null and expires_at ahead.
+export interface AdminSession {
+    id: string;
+    user_id: string;
+    user_name: string | null;
+    user_email: string | null;
+    role: 'SUPER_ADMIN' | 'OWNER' | 'CASHIER';
+    tenant_id: string | null;
+    tenant_name: string | null;
+    ip_address: string | null;
+    user_agent: string | null;
+    last_active_at: string;
+    expires_at: string;
+    revoked_at: string | null;
+    created_at: string;
+}
+
+export interface AdminSessionFilters {
+    active: string;
+    role: string;
+    q: string;
+}
+
+export type SecurityEventType = 'LOGIN_FAILED' | 'PIN_LOCKOUT' | 'RATE_LIMITED' | 'SQLI_SUSPECT';
+
+// AdminSecurityLog is one audit row: a failed sign-in, a PIN lockout, a
+// throttled client, or an SQL-injection probe.
+export interface AdminSecurityLog {
+    id: string;
+    event_type: SecurityEventType;
+    ip_address: string | null;
+    identifier: string | null;
+    path: string | null;
+    user_agent: string | null;
+    detail: string | null;
+    created_at: string;
+}
+
+// SuspiciousIP is one source that kept failing inside the recent window.
+export interface SuspiciousIP {
+    ip_address: string;
+    failures: number;
+    last_seen_at: string;
+}
+
+export interface AdminSecurityLogFilters {
+    ip: string;
+    type: string;
+    since: string;
+    limit: number;
+}
+
+// AdminSecurityLogPage is the audit endpoint's payload: the filtered rows, the
+// per-IP failure counts, and how many events the flood cap absorbed.
+export interface AdminSecurityLogPage {
+    logs: AdminSecurityLog[];
+    suspicious: SuspiciousIP[];
+    suspicious_window: string;
+    flood_dropped: number;
+}
+

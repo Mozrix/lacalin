@@ -20,7 +20,12 @@ import (
 // POS stays shut until their own PIN is entered again.
 const shiftLockKey = "shift_locked"
 
-// Page renders the POS with the tenant's menu and its live derived stock.
+// receiptSeenKey remembers the settled order whose receipt the POS page has
+// already handed over, so the popup never reopens on a later visit.
+const receiptSeenKey = "pos_receipt_seen"
+
+// Page renders the POS with the tenant's menu, its live derived stock, and the
+// QRIS payment panel's state so a reload keeps the charge on screen.
 func Page(r *web.Request) *web.Response {
 	tenant := authn.CurrentTenant(r)
 
@@ -29,7 +34,25 @@ func Page(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return inertia.Render("Cashier/Pos", inertia.Props{"products": products})
+	payment, err := services.POSPaymentStatus(r, tenant.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	// The receipt belongs to the sale that just settled: hand it over once in
+	// the flash and keep it out of the persistent prop, so a reload, leaving
+	// for another screen, or browser history never reopens it.
+	if payment.Receipt != nil {
+		orderID := payment.Receipt.Order.ID.String()
+		seen, _ := r.Session().Value[string](receiptSeenKey)
+		if seen != orderID {
+			inertia.Flash(r, "receipt", payment.Receipt)
+			r.Session().Put(receiptSeenKey, orderID)
+		}
+		payment.Receipt = nil
+	}
+
+	return inertia.Render("Cashier/Pos", inertia.Props{"products": products, "payment": payment})
 }
 
 // Lock renders the shift lock screen and marks the session as locked, so typing

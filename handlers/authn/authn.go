@@ -8,7 +8,7 @@ import (
 	"time"
 	"uuid"
 
-	larauth "go.laravel.com/auth"
+	"go.laravel.com/auth"
 	"go.laravel.com/config"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
@@ -16,6 +16,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/models"
+	"app/services/security"
 	"app/support/api"
 	"app/support/token"
 )
@@ -28,6 +29,12 @@ const (
 )
 
 type tenantKey struct{}
+
+type sessionKey struct{}
+
+// sessionRejected is the message a caller sees when Force Logout ended their
+// session or the session row ran out of time.
+const sessionRejected = "Sesi Anda telah berakhir. Silakan masuk kembali."
 
 // Authenticate resolves the bearer token into a user and tenant, or answers 401.
 type Authenticate struct{}
@@ -57,6 +64,18 @@ func (Authenticate) Handle(r *web.Request, next web.Next) *web.Response {
 		return api.Unauthorized("Sesi tidak valid atau sudah berakhir.")
 	}
 
+	// A token minted with a session id is refused the moment the admin console
+	// force-logs that session out, or the session row expires.
+	if claims.Session != uuid.Nil() {
+		alive, err := security.SessionAlive(r, claims.Session)
+		if err != nil {
+			return web.Fail(err)
+		}
+		if !alive {
+			return api.Unauthorized(sessionRejected)
+		}
+	}
+
 	ctx, err := withTenant(r.Context(), user.TenantID)
 	if err != nil {
 		return web.Fail(err)
@@ -65,7 +84,20 @@ func (Authenticate) Handle(r *web.Request, next web.Next) *web.Response {
 		return api.Forbidden(suspendedMessage)
 	}
 
-	return next(r.WithContext(larauth.WithUser(ctx, &user)))
+	ctx = auth.WithUser(ctx, &user)
+	if claims.Session != uuid.Nil() {
+		ctx = context.WithValue(ctx, sessionKey{}, claims.Session)
+	}
+
+	return next(r.WithContext(ctx))
+}
+
+// SessionID returns the session row the request's token belongs to, or
+// uuid.Nil() when the token carries none.
+func SessionID(ctx context.Context) uuid.UUID {
+	id, _ := ctx.Value(sessionKey{}).(uuid.UUID)
+
+	return id
 }
 
 // RequireTier forbids callers whose effective plan is below Min. A super admin
@@ -83,7 +115,7 @@ func (m RequireTier) Handle(r *web.Request, next web.Next) *web.Response {
 
 	tenant := CurrentTenant(r)
 	if tenant == nil {
-		return web.Fail(larauth.ErrUnauthenticated)
+		return web.Fail(auth.ErrUnauthenticated)
 	}
 
 	if models.TierRank(tenant.EffectiveTier(date.Now(r))) < models.TierRank(m.Min) {
@@ -140,13 +172,18 @@ func CurrentTenant(ctx context.Context) *models.Tenant {
 }
 
 // WebTenant resolves the session's user into the tenant every page handler and
-// gate reads, so web routes share the API's tenant accessors.
+// gate reads, so web routes share the API's tenant accessors. It also refuses a
+// browser session whose user_sessions row was force-logged-out or has expired.
 type WebTenant struct{}
 
 func (WebTenant) Handle(r *web.Request, next web.Next) *web.Response {
 	user := models.CurrentUser(r)
 	if user == nil {
-		return web.Fail(larauth.ErrUnauthenticated)
+		return web.Fail(auth.ErrUnauthenticated)
+	}
+
+	if guard := sessionGuard(r); guard != nil {
+		return guard
 	}
 
 	ctx, err := withTenant(r.Context(), user.TenantID)
@@ -158,6 +195,62 @@ func (WebTenant) Handle(r *web.Request, next web.Next) *web.Response {
 	}
 
 	return next(r.WithContext(ctx))
+}
+
+// sessionGuard refuses a browser request whose recorded session was revoked or
+// has expired, ending the cookie session so the user lands on the login page.
+// A session that predates the audit trail (no stamp in the framework session)
+// is left alone: signing everyone out on deploy would be a worse trade than
+// listing only the sessions that were recorded.
+func sessionGuard(r *web.Request) *web.Response {
+	stamp := sessionStamp(r)
+	if stamp == uuid.Nil() {
+		return nil
+	}
+
+	alive, err := security.SessionAlive(r, stamp)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if alive {
+		return nil
+	}
+
+	if err := auth.Logout(r); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Redirect("/login")
+}
+
+// sessionStampKey names the framework-session slot holding the user_sessions id
+// a browser sign-in was recorded under.
+const sessionStampKey = "user_session_id"
+
+// stampWebSession stores the recorded session id in the framework session so
+// every later request can check it against user_sessions.
+func stampWebSession(r *web.Request, id uuid.UUID) {
+	if id == uuid.Nil() {
+		return
+	}
+
+	r.Session().Put(sessionStampKey, id.String())
+}
+
+// sessionStamp reads back the recorded session id, or uuid.Nil when the browser
+// session predates the audit trail.
+func sessionStamp(r *web.Request) uuid.UUID {
+	raw, ok := r.Session().Value[string](sessionStampKey)
+	if !ok {
+		return uuid.Nil()
+	}
+
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return uuid.Nil()
+	}
+
+	return id
 }
 
 // suspended reports whether the tenant is blocked from trading; the super admin
@@ -177,18 +270,29 @@ func withTenant(ctx context.Context, id uuid.UUID) (context.Context, error) {
 
 // Issue returns a signed bearer token for the user's current session.
 func Issue(ctx context.Context, user *models.User, tenant *models.Tenant, scope string) (string, error) {
-	return IssueFor(ctx, user, tenant, scope, sessionTTL)
+	return issueFor(ctx, user, tenant, scope, sessionTTL, uuid.Nil())
 }
 
 // IssueFor returns a signed bearer token whose lifetime the caller chooses, so
 // a cashier's shift token can expire sooner than an owner's session.
 func IssueFor(ctx context.Context, user *models.User, tenant *models.Tenant, scope string, ttl time.Duration) (string, error) {
+	return issueFor(ctx, user, tenant, scope, ttl, uuid.Nil())
+}
+
+// IssueSession returns a bearer token bound to a recorded user_sessions row, so
+// the admin console's Force Logout can end it.
+func IssueSession(ctx context.Context, user *models.User, tenant *models.Tenant, sessionID uuid.UUID, ttl time.Duration) (string, error) {
+	return issueFor(ctx, user, tenant, "", ttl, sessionID)
+}
+
+func issueFor(ctx context.Context, user *models.User, tenant *models.Tenant, scope string, ttl time.Duration, sessionID uuid.UUID) (string, error) {
 	return token.Issue(signingKey(ctx), token.Claims{
 		Subject:          user.ID,
 		Tenant:           tenant.ID,
 		Role:             string(user.Role),
 		SubscriptionTier: string(tenant.SubscriptionTier),
 		Scope:            scope,
+		Session:          sessionID,
 	}, date.Now(ctx), ttl)
 }
 

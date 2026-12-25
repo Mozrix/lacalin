@@ -1,6 +1,8 @@
 package authn
 
 import (
+	"time"
+
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/model"
@@ -11,6 +13,7 @@ import (
 	"app/actions"
 	"app/models"
 	"app/services"
+	"app/services/security"
 	"app/support/api"
 )
 
@@ -50,9 +53,9 @@ type sessionResponse struct {
 }
 
 type meResponse struct {
-	User   *models.User   `json:"user"`
-	Tenant any            `json:"tenant"`
-	Plan   models.Plan    `json:"plan"`
+	User   *models.User `json:"user"`
+	Tenant any          `json:"tenant"`
+	Plan   models.Plan  `json:"plan"`
 }
 
 // Store registers a new tenant and its owner account, then signs the owner in.
@@ -80,7 +83,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return api.Created(sessionFor(r, &user, &tenant))
+	return api.Created(sessionForUser(r, &user, &tenant, sessionTTL))
 }
 
 // Login exchanges an email and password for a bearer token.
@@ -93,6 +96,7 @@ func Login(r *web.Request) *web.Response {
 	user, err := model.Query[models.User]().WhereEq("email", form.Email).First(r)
 	if db.IsNotFound(err) {
 		hash.From(r).CheckLogin(form.Password, "")
+		noteLoginFailed(r, form.Email)
 
 		return invalidCredentials()
 	}
@@ -100,6 +104,8 @@ func Login(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if !hash.From(r).CheckLogin(form.Password, user.AuthPassword()) || !user.IsActive {
+		noteLoginFailed(r, form.Email)
+
 		return invalidCredentials()
 	}
 
@@ -111,7 +117,7 @@ func Login(r *web.Request) *web.Response {
 		return api.Forbidden(suspendedMessage)
 	}
 
-	return api.OK(sessionFor(r, &user, &tenant))
+	return api.OK(sessionForUser(r, &user, &tenant, sessionTTL))
 }
 
 // Logout is a no-op for stateless tokens; clients discard the token.
@@ -137,8 +143,45 @@ func Me(r *web.Request) *web.Response {
 	})
 }
 
-func sessionFor(r *web.Request, user *models.User, tenant *models.Tenant) sessionResponse {
-	signed, err := Issue(r, user, tenant, "")
+// userAgent reads the caller's UA once for the audit trail, capped so a hostile
+// header cannot bloat a row.
+func userAgent(r *web.Request) string {
+	const maxUserAgent = 500
+
+	agent := r.Header.Get("User-Agent")
+	if len(agent) > maxUserAgent {
+		return agent[:maxUserAgent]
+	}
+
+	return agent
+}
+
+// sessionToken records a sign-in as a user_sessions row and returns a bearer
+// token bound to it, so Force Logout can end the session. A failed row write is
+// reported but still yields a working token: the token is stateless, so the
+// sign-in stands and only the admin console's view of it is lost.
+func sessionToken(r *web.Request, user *models.User, tenant *models.Tenant, ttl time.Duration) (string, error) {
+	sessionID, err := security.OpenSession(r, security.NewSession{
+		UserID:    user.ID,
+		TenantID:  &tenant.ID,
+		Role:      string(user.Role),
+		IPAddress: r.IP(),
+		UserAgent: userAgent(r),
+		TTL:       ttl,
+	})
+	if err != nil {
+		r.Report(err)
+
+		return signedToken(r, user, tenant, ttl), nil
+	}
+
+	return IssueSession(r, user, tenant, sessionID, ttl)
+}
+
+// sessionForUser builds the API's sign-in response, recording the login as a
+// user_sessions row first so the admin console can list and force-log it out.
+func sessionForUser(r *web.Request, user *models.User, tenant *models.Tenant, ttl time.Duration) sessionResponse {
+	signed, err := sessionToken(r, user, tenant, ttl)
 	if err != nil {
 		r.Report(err)
 	}
@@ -149,6 +192,15 @@ func sessionFor(r *web.Request, user *models.User, tenant *models.Tenant) sessio
 		Tenant: *tenant,
 		Plan:   resolvePlan(r, user, tenant),
 	}
+}
+
+func signedToken(r *web.Request, user *models.User, tenant *models.Tenant, ttl time.Duration) string {
+	signed, err := IssueFor(r, user, tenant, "", ttl)
+	if err != nil {
+		r.Report(err)
+	}
+
+	return signed
 }
 
 // resolvePlan composes the tenant's tier with the caller's role so the returned

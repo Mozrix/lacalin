@@ -78,10 +78,30 @@ func shopSettings(form UpdateSettings) actions.ShopSettings {
 	return update
 }
 
-// Page renders the shop profile, its taxes, and its subscription state.
+// Page renders the shop profile, its taxes, its subscription state, and the
+// QRIS payment card, which needs the merchant name and listener state but never
+// the listener token itself.
 func Page(r *web.Request) *web.Response {
+	tenant := authn.CurrentTenant(r)
+
+	qris, err := services.ReadPaymentConfig(r, tenant.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("Owner/Pengaturan", inertia.Props{
-		"tenant": authn.CurrentTenant(r),
+		"tenant":      tenant,
+		"qris_config": qris,
+	})
+}
+
+// LanggananPage renders the shop's own billing screen: the current plan and the
+// QRIS invoice that extends it.
+func LanggananPage(r *web.Request) *web.Response {
+	tenant := authn.CurrentTenant(r)
+
+	return inertia.Render("Owner/Langganan", inertia.Props{
+		"tenant": tenant,
 	})
 }
 

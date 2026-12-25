@@ -34,6 +34,14 @@ func Forbidden(message string) *web.Response {
 	return failure(http.StatusForbidden, message)
 }
 
+func NotFound(message string) *web.Response {
+	return failure(http.StatusNotFound, message)
+}
+
+func Conflict(message string) *web.Response {
+	return failure(http.StatusConflict, message)
+}
+
 func failure(status int, message string) *web.Response {
 	return web.JSON(Envelope{Status: "error", Message: message, Error: message}).WithStatus(status)
 }

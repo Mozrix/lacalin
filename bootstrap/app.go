@@ -17,6 +17,7 @@ import (
 	"app/handlers/authn"
 	"app/jobs"
 	"app/listeners"
+	"app/middleware/guard"
 	"app/models"
 	"app/resources"
 	"app/routes"
@@ -38,6 +39,14 @@ func Options() laravel.Options {
 				Share:     share,
 				ErrorPage: "Error",
 			})
+
+			// Production hardening: a compact access log on stdout and the
+			// SQL-injection tripwire. Both are cheap and neither changes a
+			// response, so they run on every surface.
+			if cfg.App.Env == config.Production {
+				m.Global.Append(guard.AccessLog{})
+			}
+			m.Global.Append(guard.SQLIProbe{})
 		},
 		Views: resources.Views,
 

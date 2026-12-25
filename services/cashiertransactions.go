@@ -104,13 +104,14 @@ order by p.name`, db.In(ids))
 
 // CashierShiftSummaryOf sums the cashier's orders for the current day, splitting
 // settled cash from cashless takings and reporting when the shift's first
-// receipt landed.
+// receipt landed. Only COMPLETED orders count as takings: a QRIS charge still
+// waiting for its buyer is a draft, not money in the drawer.
 func CashierShiftSummaryOf(ctx context.Context, tenantID, cashierID uuid.UUID) (CashierShiftSummary, error) {
 	summary, err := db.SelectOne[CashierShiftSummary](ctx, `select count(*) as total_count,
        count(*) filter (where status = 'CANCELLED') as cancelled_count,
-       coalesce(sum(gross_amount + tax_amount) filter (where status <> 'CANCELLED' and payment_method = 'CASH'), 0) as cash_total,
-       coalesce(sum(gross_amount + tax_amount) filter (where status <> 'CANCELLED' and payment_method <> 'CASH'), 0) as non_cash_total,
-       min(ordered_at) filter (where status <> 'CANCELLED' and ordered_at >= ?) as started_at
+       coalesce(sum(gross_amount + tax_amount) filter (where status = 'COMPLETED' and payment_method = 'CASH'), 0) as cash_total,
+       coalesce(sum(gross_amount + tax_amount) filter (where status = 'COMPLETED' and payment_method <> 'CASH'), 0) as non_cash_total,
+       min(ordered_at) filter (where status = 'COMPLETED' and ordered_at >= ?) as started_at
 from orders
 where tenant_id = ? and cashier_id = ?`, date.StartOfDay(date.Now(ctx)), tenantID, cashierID)
 	if err != nil {
